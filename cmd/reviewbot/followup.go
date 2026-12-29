@@ -10,9 +10,9 @@ import (
 	"io/fs"
 	"time"
 
-	"github.com/bot-loop/bot-record/record"
-	"github.com/bot-loop/review-bot/policy"
-	"github.com/bot-loop/review-bot/score"
+	"github.com/ai-workkit/bot-record/record"
+	"github.com/ai-workkit/review-bot/policy"
+	"github.com/ai-workkit/review-bot/score"
 )
 
 const maxPullsBytes = 50 << 20

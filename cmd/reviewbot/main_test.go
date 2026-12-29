@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/bot-record/record"
+	"github.com/ai-workkit/bot-record/record"
 
-	"github.com/bot-loop/review-bot/finding"
-	"github.com/bot-loop/review-bot/score"
-	"github.com/bot-loop/review-bot/score/scoretest"
+	"github.com/ai-workkit/review-bot/finding"
+	"github.com/ai-workkit/review-bot/score"
+	"github.com/ai-workkit/review-bot/score/scoretest"
 )
 
 const (

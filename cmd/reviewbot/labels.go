@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/bot-loop/review-bot/policy"
-	"github.com/bot-loop/review-bot/weekly"
+	"github.com/ai-workkit/review-bot/policy"
+	"github.com/ai-workkit/review-bot/weekly"
 )
 
 const labelsUsage = `       reviewbot sample --week <주> --records <폴더> --rules <폴더> --out <labels/주.yaml>

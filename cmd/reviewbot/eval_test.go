@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bot-loop/bot-record/record"
+	"github.com/ai-workkit/bot-record/record"
 
-	"github.com/bot-loop/review-bot/eval"
-	"github.com/bot-loop/review-bot/model"
-	"github.com/bot-loop/review-bot/model/modeltest"
+	"github.com/ai-workkit/review-bot/eval"
+	"github.com/ai-workkit/review-bot/model"
+	"github.com/ai-workkit/review-bot/model/modeltest"
 )
 
 const (

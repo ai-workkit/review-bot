@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/bot-loop/review-bot/internal/jsonfault"
+	"github.com/ai-workkit/review-bot/internal/jsonfault"
 )
 
 // Severity는 지적 심각도다.

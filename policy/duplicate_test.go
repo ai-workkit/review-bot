@@ -4,9 +4,9 @@ import (
 	"math"
 	"testing"
 
-	"github.com/bot-loop/bot-record/record"
+	"github.com/ai-workkit/bot-record/record"
 
-	"github.com/bot-loop/review-bot/finding"
+	"github.com/ai-workkit/review-bot/finding"
 )
 
 func item(path string, start, end int, body string) Item {

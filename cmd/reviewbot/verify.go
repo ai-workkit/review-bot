@@ -18,10 +18,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/bot-loop/review-bot/finding"
-	"github.com/bot-loop/review-bot/model"
-	"github.com/bot-loop/review-bot/policy"
-	"github.com/bot-loop/review-bot/verify"
+	"github.com/ai-workkit/review-bot/finding"
+	"github.com/ai-workkit/review-bot/model"
+	"github.com/ai-workkit/review-bot/policy"
+	"github.com/ai-workkit/review-bot/verify"
 )
 
 const verifyUsage = `       MODEL_API_KEY=<키> reviewbot verify --context <폴더> --repo-dir <폴더> --findings <파일>

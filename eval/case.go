@@ -15,8 +15,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bot-loop/review-bot/finding"
-	"github.com/bot-loop/review-bot/internal/strictyaml"
+	"github.com/ai-workkit/review-bot/finding"
+	"github.com/ai-workkit/review-bot/internal/strictyaml"
 )
 
 // 사례 폴더의 파일 이름.

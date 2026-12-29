@@ -18,7 +18,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/bot-loop/review-bot/finding"
+	"github.com/ai-workkit/review-bot/finding"
 )
 
 const contextUsage = `       reviewbot context --repo-dir <폴더> --pr <번호> --base <SHA> --head <SHA>

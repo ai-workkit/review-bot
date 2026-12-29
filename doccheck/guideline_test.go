@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bot-loop/review-bot/policy"
+	"github.com/ai-workkit/review-bot/policy"
 )
 
 const (

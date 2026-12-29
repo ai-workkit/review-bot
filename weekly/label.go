@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"regexp"
 
-	"github.com/bot-loop/bot-record/record"
+	"github.com/ai-workkit/bot-record/record"
 
-	"github.com/bot-loop/review-bot/finding"
-	"github.com/bot-loop/review-bot/internal/strictyaml"
-	"github.com/bot-loop/review-bot/policy"
+	"github.com/ai-workkit/review-bot/finding"
+	"github.com/ai-workkit/review-bot/internal/strictyaml"
+	"github.com/ai-workkit/review-bot/policy"
 )
 
 // LabelVersion은 라벨 파일의 version 값이다.

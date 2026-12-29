@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/review-bot/score"
-	"github.com/bot-loop/review-bot/score/scoretest"
-	"github.com/bot-loop/review-bot/weekly"
+	"github.com/ai-workkit/review-bot/score"
+	"github.com/ai-workkit/review-bot/score/scoretest"
+	"github.com/ai-workkit/review-bot/weekly"
 )
 
 // 2026-W02(1월 5일~11일)의 목요일에 머지한 PR이다.

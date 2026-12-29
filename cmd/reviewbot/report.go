@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/bot-loop/review-bot/weekly"
+	"github.com/ai-workkit/review-bot/weekly"
 )
 
 const reportUsage = `       reviewbot report --week <주> --records <폴더> --labels <폴더> --out <docs/reports/주.md>`

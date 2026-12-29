@@ -447,7 +447,7 @@ func TestCallerExample(t *testing.T) {
 	}
 	job := asMap(jobs["review"])
 	uses, _ := job["uses"].(string)
-	if !strings.HasPrefix(uses, "bot-loop/review-bot/.github/workflows/review.yml@") || !pinnedRe.MatchString(uses) {
+	if !strings.HasPrefix(uses, "ai-workkit/review-bot/.github/workflows/review.yml@") || !pinnedRe.MatchString(uses) {
 		t.Errorf("uses = %q", uses)
 	}
 	want := map[string]any{"contents": "read", "pull-requests": "write"}

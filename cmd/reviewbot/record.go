@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/bot-loop/review-bot/model"
-	"github.com/bot-loop/review-bot/runrecord"
+	"github.com/ai-workkit/review-bot/model"
+	"github.com/ai-workkit/review-bot/runrecord"
 )
 
 const recordUsage = `       reviewbot record --bot-version <판> --trigger <human|schedule|interject|bot>

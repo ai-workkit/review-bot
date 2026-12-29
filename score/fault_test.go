@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/review-bot/score/scoretest"
+	"github.com/ai-workkit/review-bot/score/scoretest"
 )
 
 const fakeSecret = "sk-fake-1\x1b[31m\n"

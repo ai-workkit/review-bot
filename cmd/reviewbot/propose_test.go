@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/review-bot/weekly"
+	"github.com/ai-workkit/review-bot/weekly"
 )
 
 var proposeWeek = weekly.Week{Year: 2026, Num: 50}

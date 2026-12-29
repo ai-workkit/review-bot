@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bot-loop/review-bot/policy"
-	"github.com/bot-loop/review-bot/score"
+	"github.com/ai-workkit/review-bot/policy"
+	"github.com/ai-workkit/review-bot/score"
 )
 
 // numbered는 PR 하나에 id가 1부터 n까지인 지적을 담는다.

@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/bot-loop/review-bot/policy"
-	"github.com/bot-loop/review-bot/score"
+	"github.com/ai-workkit/review-bot/policy"
+	"github.com/ai-workkit/review-bot/score"
 )
 
 // commentCommitLen은 주석에 적는 커밋 앞자리 수다.

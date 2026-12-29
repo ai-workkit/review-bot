@@ -19,7 +19,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: bot-loop/review-bot/.github/workflows/review.yml@0000000000000000000000000000000000000000
+    uses: ai-workkit/review-bot/.github/workflows/review.yml@0000000000000000000000000000000000000000
     with:
       model_provider: example-provider
       model: example-model

@@ -17,9 +17,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/bot-loop/review-bot/policy"
-	"github.com/bot-loop/review-bot/score"
-	"github.com/bot-loop/review-bot/weekly"
+	"github.com/ai-workkit/review-bot/policy"
+	"github.com/ai-workkit/review-bot/score"
+	"github.com/ai-workkit/review-bot/weekly"
 )
 
 const collectUsage = `       reviewbot collect --week <주> --repository <owner/name> --repo <clone 경로> --ref <머지한 브랜치>

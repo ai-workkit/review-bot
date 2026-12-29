@@ -8,7 +8,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/bot-loop/review-bot/score"
+	"github.com/ai-workkit/review-bot/score"
 )
 
 const scoreUsage = `       reviewbot score merged --repository <owner/name> --pr <번호> --merge-sha <커밋>

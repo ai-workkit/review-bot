@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/bot-record/record"
+	"github.com/ai-workkit/bot-record/record"
 
-	"github.com/bot-loop/review-bot/finding"
-	"github.com/bot-loop/review-bot/score"
-	"github.com/bot-loop/review-bot/verify"
+	"github.com/ai-workkit/review-bot/finding"
+	"github.com/ai-workkit/review-bot/score"
+	"github.com/ai-workkit/review-bot/verify"
 )
 
 // reportFixture는 보고의 모든 칸이 나오는 지어낸 기록과 라벨이다.

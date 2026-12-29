@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bot-loop/review-bot/verify"
+	"github.com/ai-workkit/review-bot/verify"
 )
 
 const rulesDesign = "../../docs/design/v0.1-rules.md"
