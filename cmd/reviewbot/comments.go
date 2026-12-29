@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/bot-loop/review-bot/policy"
+	"github.com/ai-workkit/review-bot/policy"
 )
 
 // apiComment는 comments.json의 PR 리뷰 댓글에서 쓰는 필드다.

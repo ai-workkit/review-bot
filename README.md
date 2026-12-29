@@ -5,7 +5,7 @@
 - 호출 저장소에는 진입 워크플로만 둔다
 - 프롬프트·규칙·모델 설정은 이 저장소의 재사용 워크플로(`workflow_call`)에서 관리한다
 - 리뷰 결과는 머지·revert 같은 사람의 후속 행동으로 다시 채점한다
-- `bot-record` 1단계(리뷰 봇 측정 루프)의 구현 저장소다. 설계 원본은 `bot-loop/bot-record`의 `areas/01-review/README.md`
+- `bot-record` 1단계(리뷰 봇 측정 루프)의 구현 저장소다. 설계 원본은 `ai-workkit/bot-record`의 `areas/01-review/README.md`
 
 ## 하는 일
 
@@ -225,7 +225,7 @@ reviewbot gate --history <폴더> --run-id <실행 ID> --repo-dir <폴더> --pr 
 
 ## 실행 기록
 
-`reviewbot record`는 실행 한 번을 `bot-record`의 `record.Span`으로 만들어 검사하고 JSON 한 줄로 붙인다. 리뷰 워크플로는 `--model-runs`를 써서 `record.Run` 한 줄(실행 속성과 모델 단계)을 남긴다. OTLP 송신과 정의·예산 등록은 아직 없다(bot-loop/bot-runtime#41).
+`reviewbot record`는 실행 한 번을 `bot-record`의 `record.Span`으로 만들어 검사하고 JSON 한 줄로 붙인다. 리뷰 워크플로는 `--model-runs`를 써서 `record.Run` 한 줄(실행 속성과 모델 단계)을 남긴다. OTLP 송신과 정의·예산 등록은 아직 없다(ai-workkit/bot-runtime#41).
 
 ```sh
 reviewbot record --bot-version <판> --trigger <human|schedule|interject|bot> \

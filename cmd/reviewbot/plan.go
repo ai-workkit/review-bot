@@ -15,9 +15,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/bot-loop/review-bot/finding"
-	"github.com/bot-loop/review-bot/policy"
-	"github.com/bot-loop/review-bot/verify"
+	"github.com/ai-workkit/review-bot/finding"
+	"github.com/ai-workkit/review-bot/policy"
+	"github.com/ai-workkit/review-bot/verify"
 )
 
 const planUsage = `       reviewbot plan --pr-dir <폴더> --pr <번호> --base-ref <브랜치> --base <SHA> --head <SHA>

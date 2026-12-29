@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bot-loop/review-bot/policy"
+	"github.com/ai-workkit/review-bot/policy"
 )
 
 const gateUsage = `       reviewbot gate --history <폴더> --run-id <실행 ID> --repo-dir <폴더> --pr <번호>

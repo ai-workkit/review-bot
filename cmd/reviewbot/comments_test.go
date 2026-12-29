@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bot-loop/review-bot/finding"
-	"github.com/bot-loop/review-bot/policy"
+	"github.com/ai-workkit/review-bot/finding"
+	"github.com/ai-workkit/review-bot/policy"
 )
 
 // botComment는 이전 head에서 이 워크플로가 x.go에 남긴 지적 댓글이다.

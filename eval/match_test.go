@@ -3,7 +3,7 @@ package eval
 import (
 	"testing"
 
-	"github.com/bot-loop/review-bot/finding"
+	"github.com/ai-workkit/review-bot/finding"
 )
 
 func want(id string, start, end int) Expected {

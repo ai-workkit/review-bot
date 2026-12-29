@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bot-loop/review-bot/finding"
+	"github.com/ai-workkit/review-bot/finding"
 )
 
 var testHead = strings.Repeat("a", 40)

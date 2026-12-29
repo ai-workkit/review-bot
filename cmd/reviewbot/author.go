@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/bot-loop/review-bot/policy"
+	"github.com/ai-workkit/review-bot/policy"
 )
 
 // maxAuthorBytes는 author.md의 한도다. Actions는 한 단계의 요약이 1MiB를 넘으면 올리지 않는다.

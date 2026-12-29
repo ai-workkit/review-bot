@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bot-loop/bot-record/record"
+	"github.com/ai-workkit/bot-record/record"
 
-	"github.com/bot-loop/review-bot/finding"
-	"github.com/bot-loop/review-bot/score"
-	"github.com/bot-loop/review-bot/verify"
+	"github.com/ai-workkit/review-bot/finding"
+	"github.com/ai-workkit/review-bot/score"
+	"github.com/ai-workkit/review-bot/verify"
 )
 
 // Ratio는 분자와 분모를 함께 적는 비율이다.

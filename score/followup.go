@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bot-loop/bot-record/record"
-	"github.com/bot-loop/review-bot/internal/jsonfault"
+	"github.com/ai-workkit/bot-record/record"
+	"github.com/ai-workkit/review-bot/internal/jsonfault"
 )
 
 // 머지 뒤 되돌림·후속 수정 Score의 이름. 30일·90일 창은 record.Window30d, record.Window90d다.

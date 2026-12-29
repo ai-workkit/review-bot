@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/review-bot/score/scoretest"
+	"github.com/ai-workkit/review-bot/score/scoretest"
 )
 
 // PR은 #7이고 base 10줄의 4번 줄 뒤에 두 줄을 넣는다. 머지 커밋의 5-6번 줄이 PR 줄이다.

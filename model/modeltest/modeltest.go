@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/bot-loop/review-bot/model"
+	"github.com/ai-workkit/review-bot/model"
 )
 
 // blockLimit은 ctx에 시간 제한이 없을 때 Block이 테스트를 멈춰 세우지 않게 하는 한도다.

@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/bot-loop/review-bot/finding"
+	"github.com/ai-workkit/review-bot/finding"
 )
 
 // 입력 크기 한도(바이트).

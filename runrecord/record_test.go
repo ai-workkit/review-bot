@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/bot-record/record"
+	"github.com/ai-workkit/bot-record/record"
 
-	"github.com/bot-loop/review-bot/model"
+	"github.com/ai-workkit/review-bot/model"
 )
 
 func valid() Run {

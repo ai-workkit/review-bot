@@ -19,11 +19,11 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
-	"github.com/bot-loop/review-bot/eval"
-	"github.com/bot-loop/review-bot/finding"
-	"github.com/bot-loop/review-bot/model"
-	"github.com/bot-loop/review-bot/policy"
-	"github.com/bot-loop/review-bot/runrecord"
+	"github.com/ai-workkit/review-bot/eval"
+	"github.com/ai-workkit/review-bot/finding"
+	"github.com/ai-workkit/review-bot/model"
+	"github.com/ai-workkit/review-bot/policy"
+	"github.com/ai-workkit/review-bot/runrecord"
 )
 
 const evalUsage = `       <키 환경 변수>=<키> reviewbot eval --goldset <폴더> --config <a.yaml> --config <b.yaml>

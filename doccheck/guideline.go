@@ -14,7 +14,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
-	"github.com/bot-loop/review-bot/policy"
+	"github.com/ai-workkit/review-bot/policy"
 )
 
 const (

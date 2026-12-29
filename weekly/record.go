@@ -12,10 +12,10 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/bot-loop/review-bot/finding"
-	"github.com/bot-loop/review-bot/policy"
-	"github.com/bot-loop/review-bot/score"
-	"github.com/bot-loop/review-bot/verify"
+	"github.com/ai-workkit/review-bot/finding"
+	"github.com/ai-workkit/review-bot/policy"
+	"github.com/ai-workkit/review-bot/score"
+	"github.com/ai-workkit/review-bot/verify"
 )
 
 // RecordVersion은 Record.Version 값이다.

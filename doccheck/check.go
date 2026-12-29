@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bot-loop/review-bot/finding"
+	"github.com/ai-workkit/review-bot/finding"
 )
 
 // 모델의 답.

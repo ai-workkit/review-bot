@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/review-bot/score"
-	"github.com/bot-loop/review-bot/score/scoretest"
+	"github.com/ai-workkit/review-bot/score"
+	"github.com/ai-workkit/review-bot/score/scoretest"
 )
 
 func TestScoreFollowup(t *testing.T) {

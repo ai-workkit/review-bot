@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bot-loop/review-bot/internal/strictyaml"
+	"github.com/ai-workkit/review-bot/internal/strictyaml"
 )
 
 // RejectionVersion은 거절 기록 파일의 version 값이다.

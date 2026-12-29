@@ -3,8 +3,8 @@ package policy
 import (
 	"testing"
 
-	"github.com/bot-loop/review-bot/finding"
-	"github.com/bot-loop/review-bot/verify"
+	"github.com/ai-workkit/review-bot/finding"
+	"github.com/ai-workkit/review-bot/verify"
 )
 
 const boundRules = `version: 1

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/review-bot/model"
+	"github.com/ai-workkit/review-bot/model"
 )
 
 const fakeSecret = "sk-fake-1: \x1b[31m\nx"

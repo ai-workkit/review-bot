@@ -375,7 +375,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: bot-loop/review-bot/.github/workflows/review.yml@0000000000000000000000000000000000000000
+    uses: ai-workkit/review-bot/.github/workflows/review.yml@0000000000000000000000000000000000000000
     with:
       model: example-model
       data_scope: internal
@@ -745,7 +745,7 @@ go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 \
 | `go test -race ./...` | 종료 코드 0, 건너뛴 테스트 없음 |
 | `bash scripts/lint-workflows.sh` | 출력 없음, 종료 코드 0 |
 | `uvx zizmor==1.33.1 --offline .github/workflows/review.yml examples/caller.yml` | `No findings to report` |
-| `bash scripts/fetch-pr.sh bot-loop/review-bot 19 <임시 폴더>` | `pr.diff`, `files.json`, `reviews.json`, `pull.json` 생성. `GH_TOKEN` 필요 |
+| `bash scripts/fetch-pr.sh ai-workkit/review-bot 19 <임시 폴더>` | `pr.diff`, `files.json`, `reviews.json`, `pull.json` 생성. `GH_TOKEN` 필요 |
 | 위 폴더로 `reviewbot plan` 실행 | 닫힌 PR이라 `action: none`, `reason: closed` |
 
 shellcheck까지 포함한 로컬 확인. 기대 결과는 출력 없음, 종료 코드 0.

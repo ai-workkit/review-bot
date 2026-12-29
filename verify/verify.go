@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/bot-loop/review-bot/finding"
+	"github.com/ai-workkit/review-bot/finding"
 )
 
 // Grade는 지적 하나의 검증 등급이다.

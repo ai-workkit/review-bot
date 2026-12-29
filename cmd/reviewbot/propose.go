@@ -15,9 +15,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/bot-loop/review-bot/eval"
-	"github.com/bot-loop/review-bot/policy"
-	"github.com/bot-loop/review-bot/weekly"
+	"github.com/ai-workkit/review-bot/eval"
+	"github.com/ai-workkit/review-bot/policy"
+	"github.com/ai-workkit/review-bot/weekly"
 )
 
 const proposeUsage = `       reviewbot propose --week <주> --records <폴더> --labels <폴더> --rejected <파일> --eval <폴더> --rules <폴더> --out <폴더>`

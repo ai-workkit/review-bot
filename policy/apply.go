@@ -3,8 +3,8 @@ package policy
 import (
 	"slices"
 
-	"github.com/bot-loop/review-bot/finding"
-	"github.com/bot-loop/review-bot/verify"
+	"github.com/ai-workkit/review-bot/finding"
+	"github.com/ai-workkit/review-bot/verify"
 )
 
 // Form은 지적을 표시하는 표현이다.

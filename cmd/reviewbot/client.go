@@ -3,7 +3,7 @@ package main
 import (
 	"errors"
 
-	"github.com/bot-loop/review-bot/model"
+	"github.com/ai-workkit/review-bot/model"
 )
 
 var errUnknownProvider = errors.New("모르는 모델 제공자")

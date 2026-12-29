@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bot-loop/bot-record/record"
+	"github.com/ai-workkit/bot-record/record"
 
-	"github.com/bot-loop/review-bot/finding"
-	"github.com/bot-loop/review-bot/policy"
+	"github.com/ai-workkit/review-bot/finding"
+	"github.com/ai-workkit/review-bot/policy"
 )
 
 func TestLabelsAccept(t *testing.T) {

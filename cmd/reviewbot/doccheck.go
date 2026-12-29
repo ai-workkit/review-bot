@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bot-loop/review-bot/doccheck"
-	"github.com/bot-loop/review-bot/model"
-	"github.com/bot-loop/review-bot/policy"
-	"github.com/bot-loop/review-bot/verify"
+	"github.com/ai-workkit/review-bot/doccheck"
+	"github.com/ai-workkit/review-bot/model"
+	"github.com/ai-workkit/review-bot/policy"
+	"github.com/ai-workkit/review-bot/verify"
 )
 
 const doccheckUsage = `       MODEL_API_KEY=<키> reviewbot doccheck --context <폴더> --repo-dir <폴더> --guideline <파일> [--guideline <파일> ...]

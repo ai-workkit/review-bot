@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bot-loop/review-bot/finding"
-	"github.com/bot-loop/review-bot/model"
-	"github.com/bot-loop/review-bot/policy"
+	"github.com/ai-workkit/review-bot/finding"
+	"github.com/ai-workkit/review-bot/model"
+	"github.com/ai-workkit/review-bot/policy"
 )
 
 const analyzeUsage = `       MODEL_API_KEY=<키> reviewbot analyze --context <폴더> --provider <이름> --model <이름>

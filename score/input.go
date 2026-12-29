@@ -7,8 +7,8 @@ import (
 	"io"
 	"strconv"
 
-	"github.com/bot-loop/review-bot/finding"
-	"github.com/bot-loop/review-bot/internal/jsonfault"
+	"github.com/ai-workkit/review-bot/finding"
+	"github.com/ai-workkit/review-bot/internal/jsonfault"
 )
 
 // Author는 지적을 쓴 주체다.

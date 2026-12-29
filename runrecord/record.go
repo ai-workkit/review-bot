@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/bot-loop/bot-record/record"
+	"github.com/ai-workkit/bot-record/record"
 
-	"github.com/bot-loop/review-bot/model"
-	"github.com/bot-loop/review-bot/verify"
+	"github.com/ai-workkit/review-bot/model"
+	"github.com/ai-workkit/review-bot/verify"
 )
 
 const botID = "review-bot"
