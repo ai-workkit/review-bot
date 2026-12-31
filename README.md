@@ -232,7 +232,7 @@ reviewbot gate --history <폴더> --run-id <실행 ID> --repo-dir <폴더> --pr 
 
 ## 실행 기록
 
-`reviewbot record`는 실행 한 번을 `bot-record`의 `record.Span`으로 만들어 검사하고 JSON 한 줄로 붙인다. 리뷰 워크플로는 `--model-runs`를 써서 `record.Run` 한 줄(실행 속성과 모델 단계)을 남긴다. OTLP 송신과 정의·예산 등록은 아직 없다(ai-workkit/bot-runtime#41).
+`reviewbot record`는 실행 한 번을 `bot-record`의 `record.Span`으로 만들어 검사하고 JSON 한 줄로 붙인다. 리뷰 워크플로는 `--model-runs`를 써서 `record.Run` 한 줄(실행 속성과 모델 단계)을 남긴다. OTLP 송신은 아래 「Langfuse로 보내기」처럼 따로 돌린다. 워크플로 연결과 정의·예산 등록은 아직 없다(ai-workkit/bot-runtime#41).
 
 ```sh
 reviewbot record --bot-version <판> --trigger <human|schedule|interject|bot> \
@@ -354,6 +354,28 @@ reviewbot score outdated --ref origin/main <위와 같은 인자>
 - `merged`는 그사이 main에서 들어온 다른 PR의 같은 줄 변경도 반영으로 센다
 - 다른 파일로 옮긴 코드, 일부만 옮긴 범위는 바뀐 것으로 센다
 - `--ref`는 머지 7일 뒤까지 fetch한 상태여야 한다. 명령은 이를 확인하지 못한다
+
+### Langfuse로 보내기
+
+`reviewbot score export`는 채점 결과의 봇 지적을 `bot-record`의 `botrecord-score`가 읽는 JSON Lines로 바꾼다. 네트워크를 쓰지 않는다. 보내는 일은 `bot-record`의 명령이 하고 판은 `go.mod`에 고정돼 있다.
+
+```sh
+# 1. 리뷰 실행 기록(review 워크플로의 reviewbot-record-pr<번호> artifact)을 보낸다
+#    인증 헤더는 OTEL_EXPORTER_OTLP_TRACES_HEADERS로 준다
+go tool botrecord-emit -endpoint http://127.0.0.1:4318/v1/traces -service review-bot -batch < runs.jsonl
+# 2. 채점 결과를 바꿔 보낸다. LANGFUSE_BASE_URL, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY가 필요하다
+reviewbot score export --report merged.json --runs runs.jsonl --out scores.jsonl
+go tool botrecord-score < scores.jsonl
+```
+
+- trace id는 `--runs`에서 저장소, PR 번호, 리뷰한 커밋이 같은 실행을 찾아 `bot-record`의 정해진 규칙(`otelrecord.StableTraceID`)으로 구한다. `botrecord-emit -batch`가 만드는 id와 같다
+- 맞는 실행이 없거나 같은 커밋을 두 번 리뷰해 실행이 둘 이상이면 아무것도 쓰지 않고 종료 코드 1이다. 둘 이상이면 지적을 낸 실행만 남긴 파일을 준다
+- `--runs`는 `record --model-runs`로 만든 `record.Run` 기록이다. `--model-runs` 없이 만든 기록은 시각이 없어 거부한다
+- 사람 댓글은 봇 실행의 결과가 아니고 판정 불가(`null`)는 값이 없어 뺀다. 뺀 수를 stderr에 적는다
+- 내보내는 것은 trace id, Score 이름, 값, 지적 id뿐이다. 지적 id는 Score id를 만드는 데만 쓰이고 Langfuse로 가지 않는다
+- 다시 보내도 trace와 Score가 늘지 않는다
+- `score followup`의 결과는 받지 않는다. 값이 사람이 확정하기 전의 후보이고, PR을 여러 번 리뷰했으면 어느 실행의 놓침인지 정해져 있지 않다
+- 종료 코드: 0 완료, 1 입력 해석 불가·실행을 정할 수 없음, 2 사용법·파일 입출력
 
 ### 머지 뒤 14일·30일·90일 되돌림·후속 수정
 
@@ -553,6 +575,8 @@ bash scripts/lint-workflows.sh
 - 못 막음: 사람 계정을 쓰는 에이전트가 단 라벨. `by`와 PR 작성자 종류로는 구분하지 못한다
 - 못 함: 손으로 더한 라벨 항목이 표본인지 확인. 검사는 기록에 있는지만 본다
 - 못 함: 비율 30%와 분류별 5건이 맞는지. 라벨에 드는 시간을 재고 사람이 조정
+- 확인: `score export`의 단위 테스트. `record` → `score` → `score export` 결과를 `bot-record`의 명령으로 가짜 Langfuse에 두 번 보내 trace와 Score 수가 그대로임
+- 못 함: 실제 Langfuse로 보내기, 실제 리뷰 artifact로 `score export` 실행. 봇이 리뷰한 PR이 아직 없음(#9)
 - 확인: `score followup`의 단위 테스트. 고정 git 저장소로 revert·같은 줄 수정·다른 줄 수정 구분, 14일·30일·90일 창의 경계와 판정
 - 확인: 이 저장소의 병합 PR 12건에 `FollowUps` 실행(시각만 창 뒤로 둠). squash 이력에서 오류 없이 끝남
 - 확인: 머지 90일이 지난 공개 저장소(`spf13/cobra`)의 PR 6건에 `score followup --days 14·30·90` 실행. 오류 없이 끝났고 후보는 `same_lines` 1건
