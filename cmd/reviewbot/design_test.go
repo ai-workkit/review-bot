@@ -71,14 +71,6 @@ func TestDesignTableTests(t *testing.T) {
 	}
 }
 
-// unmergedTests는 #21의 B가 더할 테스트다. B가 병합되지 않아 코드에 없다. 생기면 실패하므로 그때 지운다.
-var unmergedTests = []string{
-	"TestReviewWorkflowModelStepsGated",
-	"TestWorkflowCheckCatchesMutations/finder_ungated",
-	"TestWorkflowCheckCatchesMutations/verifier_ungated",
-	"TestWorkflowCheckCatchesMutations/history_token_in_test",
-}
-
 // goTest는 저장소 루트에서 go test를 실행하고 표준 출력을 돌려준다.
 func goTest(t *testing.T, args ...string) string {
 	t.Helper()
@@ -148,15 +140,6 @@ func TestDesignVerifyCommandRunsTableTests(t *testing.T) {
 		}
 		for _, name := range names {
 			top, _, sub := strings.Cut(name, "/")
-			if slices.Contains(unmergedTests, name) {
-				// 하위 테스트는 실행 결과에서 없는지 확인한다.
-				if !sub && slices.Contains(tests, top) {
-					t.Errorf("%s가 코드에 있다. unmergedTests에서 지운다", name)
-				} else if sub {
-					parents = append(parents, top)
-				}
-				continue
-			}
 			if !slices.Contains(tests, top) {
 				t.Errorf("%s절: %s가 검증 명령의 패키지 %s에 없다", heading, top, command[1])
 				continue
@@ -182,11 +165,6 @@ func TestDesignVerifyCommandRunsTableTests(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("표의 하위 테스트 %s가 없다", name)
-		}
-	}
-	for _, name := range unmergedTests {
-		if slices.Contains(passed, name) {
-			t.Errorf("%s가 코드에 있다. unmergedTests에서 지운다", name)
 		}
 	}
 }
