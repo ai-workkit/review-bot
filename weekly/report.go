@@ -127,6 +127,10 @@ type Summary struct {
 	Missed, NotMissed, Unlabeled int
 	Undecided                    map[score.Reason]int // 14일 판정이 불가인 PR
 
+	// 머지 뒤 14일, 30일, 90일 안에 되돌림·후속 수정이 있는 PR
+	Fixed14d, Fixed30d, Fixed90d Scored
+	HasLateWindows               bool // 30일이나 90일 채점이 있는 PR이 있음
+
 	ReviewWaits []time.Duration // 첫 사람 리뷰까지 시간, 오름차순
 }
 
@@ -186,10 +190,15 @@ func Tally(rec Record, labels []Label) Summary {
 			s.Human.add(h.Applied, h.Outdated)
 		}
 
+		s.Fixed30d.add(pr.Fixed30d)
+		s.Fixed90d.add(pr.Fixed90d)
+		s.HasLateWindows = s.HasLateWindows || pr.Fixed30d != nil || pr.Fixed90d != nil
 		if pr.Followup == nil {
+			s.Fixed14d.add(nil)
 			s.OpenFollowup++
 			continue
 		}
+		s.Fixed14d.add(&Decision{Value: pr.Followup.Value})
 		if pr.Followup.Value == nil {
 			s.Undecided[pr.Followup.Undecidable]++
 		}
@@ -290,5 +299,16 @@ func (s Summary) Markdown() string {
 	}
 	line("- PR %d건 가운데 %d건에 사람 리뷰가 있음%s", s.PRs, n, wait)
 	line("- 머지 전 사람 리뷰가 없는 PR: %d건", s.PRs-n)
+
+	if s.HasLateWindows {
+		line("")
+		line("## 머지 뒤 되돌림·후속 수정이 있는 PR")
+		line("")
+		line("| 창 | PR |")
+		line("|---|---|")
+		line("| 14일 | %s |", s.Fixed14d)
+		line("| 30일 | %s |", s.Fixed30d)
+		line("| 90일 | %s |", s.Fixed90d)
+	}
 	return b.String()
 }

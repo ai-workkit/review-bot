@@ -51,6 +51,9 @@ type PR struct {
 	Findings           []Finding       `json:"findings"`
 	Human              []HumanComment  `json:"human"`
 	Followup           *score.Followup `json:"followup"` // 14일 창이 끝나기 전이면 null
+	// Fixed30d와 Fixed90d는 머지 뒤 30일, 90일 안의 되돌림·후속 수정이다. 창이 끝나기 전이면 null
+	Fixed30d *Decision `json:"revert_or_fix_30d"`
+	Fixed90d *Decision `json:"revert_or_fix_90d"`
 }
 
 // Finding은 표시한 봇 지적이다. 본문은 담지 않는다.

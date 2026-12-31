@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       week:
-        description: 모을 주(2026-W50). 비우면 7일 창과 14일 창이 닫힌 가장 최근 주 하나씩
+        description: 모을 주(2026-W50). 비우면 7일, 14일, 30일, 90일 창이 닫힌 가장 최근 주 하나씩
         type: string
         default: ""
 
@@ -39,7 +39,19 @@ jobs:
       - name: 모을 주 정하기
         env:
           WEEK: ${{ inputs.week }}
-        run: bash scripts/week-range.sh "$WEEK" > "$RUNNER_TEMP/weeks"
+        run: |
+          bash scripts/week-range.sh "$WEEK" > "$RUNNER_TEMP/weeks"
+          if [ -z "$WEEK" ]; then
+            # 30일·90일 창이 닫힌 주. 리뷰 결과 artifact가 사라진 뒤라 기록이 없으면 지적이 빠진 기록이 된다.
+            bash scripts/week-range.sh "" 37,97 > "$RUNNER_TEMP/late"
+            while read -r week from to; do
+              if [ -f "records/$week.json" ]; then
+                echo "$week $from $to" >> "$RUNNER_TEMP/weeks"
+              else
+                echo "- $week: main에 기록이 없어 30일·90일 채점을 건너뜀" >> "$GITHUB_STEP_SUMMARY"
+              fi
+            done < "$RUNNER_TEMP/late"
+          fi
       - name: PR과 리뷰 결과 받기
         env:
           GH_TOKEN: ${{ github.token }}

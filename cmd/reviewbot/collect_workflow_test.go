@@ -189,3 +189,51 @@ func TestCollectWorkflowSteps(t *testing.T) {
 		t.Errorf("기존 기록과 합친 결과 = %+v", rec)
 	}
 }
+
+// 예약 실행은 30일·90일 창이 닫힌 주를 더한다. artifact가 사라진 뒤라 main에 기록이 없는 주는 만들지 않는다.
+func TestCollectWorkflowLateWeeks(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ago := func(days int) weekly.Week { return weekly.WeekOf(time.Now().UTC().AddDate(0, 0, -days)) }
+	for name, tc := range map[string]struct {
+		week    string
+		records []int // 기록이 있는 주(며칠 전)
+		want    func() (weeks, summary string)
+	}{
+		"기록이 있는 주만": {"", []int{97}, func() (string, string) {
+			return rangeLine(ago(14)) + rangeLine(ago(21)) + rangeLine(ago(97)),
+				fmt.Sprintf("- %s: main에 기록이 없어 30일·90일 채점을 건너뜀\n", ago(37))
+		}},
+		"둘 다": {"", []int{37, 97}, func() (string, string) {
+			return rangeLine(ago(14)) + rangeLine(ago(21)) + rangeLine(ago(37)) + rangeLine(ago(97)), ""
+		}},
+		"주를 준 실행": {"2026-W02", []int{37, 97}, func() (string, string) { return rangeLine(collectWeek), "" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			work, temp := t.TempDir(), t.TempDir()
+			if err := os.Symlink(filepath.Join(root, "scripts"), filepath.Join(work, "scripts")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(filepath.Join(work, "records"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			weeks, skipped := tc.want()
+			for _, days := range tc.records {
+				writeFile(t, filepath.Join(work, "records"), ago(days).String()+".json", "{}")
+			}
+			summary := writeFile(t, temp, "summary", "")
+			if err := runStep(t, collectWorkflow, "collect", "모을 주 정하기", work,
+				"WEEK="+tc.week, "RUNNER_TEMP="+temp, "GITHUB_STEP_SUMMARY="+summary); err != nil {
+				t.Fatal(err)
+			}
+			if got := readSource(t, filepath.Join(temp, "weeks")); got != weeks {
+				t.Errorf("주 = %q, want %q", got, weeks)
+			}
+			if got := readSource(t, summary); got != skipped {
+				t.Errorf("실행 요약 = %q, want %q", got, skipped)
+			}
+		})
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ai-workkit/bot-record/record"
 	"github.com/ai-workkit/review-bot/policy"
 	"github.com/ai-workkit/review-bot/score"
 	"github.com/ai-workkit/review-bot/weekly"
@@ -190,8 +191,7 @@ func collect(ctx context.Context, a collectArgs, old weekly.Record, now time.Tim
 	}
 
 	for _, pr := range old.PRs {
-		// followup의 14일 창이 가장 늦게 닫힌다. followup이 있으면 다른 채점도 끝났다.
-		if pr.Repository == a.repository && !fetched[key(pr.Repository, pr.PRNumber)] && pr.Followup == nil {
+		if pr.Repository == a.repository && !fetched[key(pr.Repository, pr.PRNumber)] && unscored(pr, now) {
 			return none, exitInput, fmt.Errorf("PR %d: 기록에 채점이 덜 끝난 채 있는데 pulls.json의 이 주 머지 목록에 없다", pr.PRNumber)
 		}
 	}
@@ -204,6 +204,16 @@ func collect(ctx context.Context, a collectArgs, old weekly.Record, now time.Tim
 		return cmp.Or(cmp.Compare(x.Repository, y.Repository), cmp.Compare(x.PRNumber, y.PRNumber))
 	})
 	return rec, exitOK, nil
+}
+
+// unscored는 pr에 아직 하지 않은 채점이 있는지다. 30일·90일 채점은 그 창이 끝났을 때만 본다.
+// 7일 창은 followup의 14일 창보다 먼저 닫혀 followup이 있으면 그 채점도 끝났다.
+func unscored(pr weekly.PR, now time.Time) bool {
+	closed := func(window time.Duration) bool {
+		_, ok := record.CorrectedWithin(pr.MergedAt, nil, now, window)
+		return ok
+	}
+	return pr.Followup == nil || pr.Fixed30d == nil && closed(record.Window30d) || pr.Fixed90d == nil && closed(record.Window90d)
 }
 
 // collectPR은 PR 하나의 기록을 만든다. old는 기존 기록의 같은 PR이고 없으면 빈 값이다.
@@ -429,9 +439,10 @@ func scorePR(ctx context.Context, a collectArgs, pr *weekly.PR, old weekly.PR, h
 		pr.Human = append(pr.Human, c)
 	}
 
-	followup, err := score.FollowUps(ctx, t, score.FollowupInput{
+	in := score.FollowupInput{
 		Ref: a.ref, Pulls: pulls, FixTitles: a.followup.FixTitles, FixLabels: a.followup.FixLabels, Items: bot,
-	}, now, score.FollowupWindow)
+	}
+	followup, err := score.FollowUps(ctx, t, in, now, score.FollowupWindow)
 	switch {
 	case errors.Is(err, score.ErrWindowOpen):
 	case err != nil:
@@ -439,6 +450,21 @@ func scorePR(ctx context.Context, a collectArgs, pr *weekly.PR, old weekly.PR, h
 	default:
 		keepCovered(old, &followup)
 		pr.Followup = &followup
+	}
+
+	in.Items = nil // 30일·90일은 후보를 남기지 않아 지적과 견주지 않는다.
+	for _, late := range []struct {
+		window time.Duration
+		to     **weekly.Decision
+	}{{record.Window30d, &pr.Fixed30d}, {record.Window90d, &pr.Fixed90d}} {
+		followup, err := score.FollowUps(ctx, t, in, now, late.window)
+		if errors.Is(err, score.ErrWindowOpen) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		*late.to = &weekly.Decision{Value: followup.Value, Undecidable: followup.Undecidable}
 	}
 	return nil
 }

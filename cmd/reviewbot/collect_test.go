@@ -660,3 +660,95 @@ esac
 	}
 	assertNoFile(t, filepath.Join(out, "pulls.json"))
 }
+
+// 14일 뒤의 수정은 30일·90일 채점에만 나온다. 창이 끝나기 전의 채점은 null이다.
+func TestCollectScoresLateWindows(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		fixDay, days     int // 머지 뒤 수정한 날, 채점하는 날
+		in14, in30, in90 string
+	}{
+		"30일 정각":    {20, 30, "false", "null", "null"},
+		"30일 뒤":     {20, 31, "false", "true", "null"},
+		"90일 뒤":     {20, 91, "false", "true", "true"},
+		"30일 뒤의 수정": {40, 91, "false", "false", "true"},
+		"90일 뒤의 수정": {95, 96, "false", "false", "false"},
+		"14일 안의 수정": {5, 91, "true", "true", "true"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newCollectCase(t)
+			c.repo.Git(collectNow, "reset", "--quiet", "--hard", c.merge)
+			c.repo.CommitMessage(collectMergedAt.AddDate(0, 0, tc.fixDay), "fix: two",
+				map[string]*string{"a.go": scoretest.Text("one", "fixed")})
+			pr := c.record(collectMergedAt.AddDate(0, 0, tc.days)).PRs[0]
+			if pr.Followup == nil {
+				t.Fatal("14일 채점이 없다")
+			}
+			in14 := &weekly.Decision{Value: pr.Followup.Value, Undecidable: pr.Followup.Undecidable}
+			for _, w := range []struct {
+				name string
+				got  *weekly.Decision
+				want string
+			}{{"14일", in14, tc.in14}, {"30일", pr.Fixed30d, tc.in30}, {"90일", pr.Fixed90d, tc.in90}} {
+				if got := decisionText(w.got); got != w.want {
+					t.Errorf("%s = %s, want %s", w.name, got, w.want)
+				}
+			}
+		})
+	}
+}
+
+func decisionText(d *weekly.Decision) string {
+	switch {
+	case d == nil:
+		return "null"
+	case d.Value == nil:
+		return string(d.Undecidable)
+	}
+	return fmt.Sprint(*d.Value)
+}
+
+// 판정할 수 없으면 null이 아니라 이유를 적는다. null은 창이 끝나기 전이라는 뜻이다.
+func TestCollectLateWindowUndecidable(t *testing.T) {
+	t.Parallel()
+	c := newCollectCase(t)
+	c.repo.Git(collectNow, "reset", "--quiet", "--hard", c.merge)
+	c.repo.CommitMessage(collectMergedAt.AddDate(0, 0, 20), "drop a", map[string]*string{"a.go": nil})
+	pr := c.record(collectMergedAt.AddDate(0, 0, 91)).PRs[0]
+	for _, d := range []*weekly.Decision{pr.Fixed30d, pr.Fixed90d} {
+		if got := decisionText(d); got != string(score.ReasonUntracked) {
+			t.Errorf("채점 = %s", got)
+		}
+	}
+}
+
+// 입력에 없는 PR의 30일·90일 창이 끝났으면 채점을 빠뜨린 채 성공하지 않는다.
+func TestCollectRejectsLateWindowMissingFromInput(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		first, second int // 머지 뒤 첫 채점, 다시 채점하는 날
+		code          int
+	}{
+		"30일 전":    {20, 29, exitOK},
+		"30일 뒤":    {20, 31, exitInput},
+		"90일 전":    {31, 89, exitOK},
+		"90일 뒤":    {31, 91, exitInput},
+		"모두 채점한 뒤": {91, 120, exitOK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newCollectCase(t)
+			c.record(collectMergedAt.AddDate(0, 0, tc.first))
+			before := readSource(t, c.out)
+			c.write("pulls.json", `[[]]`)
+			code, stderr := c.run(collectMergedAt.AddDate(0, 0, tc.second))
+			if code != tc.code || (code != exitOK && !strings.Contains(stderr, "PR 7")) {
+				t.Errorf("code = %d: %s", code, stderr)
+			}
+			if readSource(t, c.out) != before {
+				t.Error("기록이 바뀌었다")
+			}
+		})
+	}
+}
