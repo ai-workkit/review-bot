@@ -1,0 +1,74 @@
+name: collect
+
+on:
+  schedule:
+    - cron: "30 0 * * 1"
+  workflow_dispatch:
+    inputs:
+      week:
+        description: 모을 주(2026-W50). 비우면 7일 창과 14일 창이 닫힌 가장 최근 주 하나씩
+        type: string
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: reviewbot 빌드
+        run: go build -trimpath -o "$RUNNER_TEMP/bin/reviewbot" ./cmd/reviewbot
+      - name: 모을 주 정하기
+        env:
+          WEEK: ${{ inputs.week }}
+        run: bash scripts/week-range.sh "$WEEK" > "$RUNNER_TEMP/weeks"
+      - name: PR과 리뷰 결과 받기
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir "$RUNNER_TEMP/in"
+          while read -r week from to; do
+            bash scripts/fetch-week.sh "$REPO" main "$from" "$to" "$RUNNER_TEMP/in/$week"
+          done < "$RUNNER_TEMP/weeks"
+      - name: 주간 기록 만들기
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          git fetch --quiet origin '+refs/pull/*/head:refs/remotes/pull/*'
+          mkdir "$RUNNER_TEMP/records"
+          while read -r week _; do
+            out="$RUNNER_TEMP/records/$week.json"
+            if [ -f "records/$week.json" ]; then
+              cp "records/$week.json" "$out"
+            fi
+            "$RUNNER_TEMP/bin/reviewbot" collect --week "$week" --repository "$REPO" \
+              --repo . --ref origin/main --in "$RUNNER_TEMP/in/$week" --rules rules --out "$out"
+            jq -r '"- \(.week): PR \(.prs | length)건, 봇 지적 \([.prs[].findings[]] | length)건, 14일 창이 열린 PR \([.prs[] | select(.followup == null)] | length)건"' \
+              "$out" >> "$GITHUB_STEP_SUMMARY"
+          done < "$RUNNER_TEMP/weeks"
+      - name: 주간 기록 보관
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reviewbot-weekly-records
+          path: ${{ runner.temp }}/records/*.json
+          if-no-files-found: error
+          retention-days: 90

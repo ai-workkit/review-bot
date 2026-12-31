@@ -36,8 +36,24 @@ var weeklyScripts = []string{
 	`bash scripts/open-proposal.sh "$REPO" "$WEEK" "$RUNNER_TEMP/proposal/proposal.md"`,
 }
 
-// checkWeeklyWorkflow는 어긴 규칙의 이름을 돌려준다.
+// scheduledWorkflow는 job이 하나인 예약 워크플로에 허용한 것이다.
+type scheduledWorkflow struct {
+	job         string
+	permissions map[string]any
+	tokenStep   string   // 토큰을 받는 단계
+	scripts     []string // 비면 run의 내용을 보지 않는다
+	upload      bool     // artifact 업로드를 허용한다
+}
+
 func checkWeeklyWorkflow(src []byte) []string {
+	return scheduledWorkflow{
+		job: "propose", permissions: map[string]any{"contents": "write", "pull-requests": "write"},
+		tokenStep: "개선 PR 열기", scripts: weeklyScripts,
+	}.check(src)
+}
+
+// check는 어긴 규칙의 이름을 돌려준다.
+func (w scheduledWorkflow) check(src []byte) []string {
 	var bad []string
 	fail := func(rule string) {
 		if !slices.Contains(bad, rule) {
@@ -55,14 +71,14 @@ func checkWeeklyWorkflow(src []byte) []string {
 		fail(rulePermissions)
 	}
 	jobs := asMap(wf["jobs"])
-	if len(jobs) != 1 || jobs["propose"] == nil {
+	if len(jobs) != 1 || jobs[w.job] == nil {
 		fail(ruleJobs)
 	}
 	scan(wf, nil, func(at []string, s string) {
 		if secretsRe.MatchString(s) || s == "secrets" {
 			fail(ruleSecrets)
 		}
-		if tokenRe.MatchString(s) && !slices.Equal(at, []string{"jobs", "propose", "steps", "개선 PR 열기", "env", "GH_TOKEN"}) {
+		if tokenRe.MatchString(s) && !slices.Equal(at, []string{"jobs", w.job, "steps", w.tokenStep, "env", "GH_TOKEN"}) {
 			fail(ruleToken)
 		}
 		if s == "continue-on-error" {
@@ -71,7 +87,7 @@ func checkWeeklyWorkflow(src []byte) []string {
 	})
 	for _, j := range jobs {
 		job := asMap(j)
-		if !reflect.DeepEqual(job["permissions"], map[string]any{"contents": "write", "pull-requests": "write"}) {
+		if !reflect.DeepEqual(job["permissions"], w.permissions) {
 			fail(rulePermissions)
 		}
 		if _, ok := job["uses"]; ok {
@@ -82,7 +98,10 @@ func checkWeeklyWorkflow(src []byte) []string {
 			step := asMap(s)
 			with := asMap(step["with"])
 			if run, ok := step["run"].(string); ok {
-				if !slices.Contains(weeklyScripts, strings.TrimSuffix(run, "\n")) && !slices.Contains(weeklyScripts, run) {
+				if strings.Contains(run, "${{") {
+					fail(ruleRun)
+				}
+				if w.scripts != nil && !slices.Contains(w.scripts, strings.TrimSuffix(run, "\n")) && !slices.Contains(w.scripts, run) {
 					fail(ruleWeeklyCommand)
 				}
 				if strings.Contains(run, "open-proposal.sh") && step["if"] != "steps.propose.outputs.action == 'open'" {
@@ -102,6 +121,10 @@ func checkWeeklyWorkflow(src []byte) []string {
 			case "actions/setup-go":
 				if with["cache"] != false {
 					fail(ruleCache)
+				}
+			case "actions/upload-artifact":
+				if !w.upload {
+					fail(ruleUses)
 				}
 			default:
 				fail(ruleUses)
