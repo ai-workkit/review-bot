@@ -4,7 +4,17 @@
 
 ## 매주 하는 순서
 
-사람이 자기 권한으로 실행한다. 아래는 2026-W52(12월 21일 ~ 27일)의 예다.
+이 저장소의 1, 2단계는 `collect` 워크플로가 월요일마다 대신한다. artifact를 받아 `records/`에 두고 PR로 올린다. artifact는 90일 뒤 사라진다.
+
+```sh
+gh run download <실행 ID> -R <owner/repo> -n reviewbot-weekly-records -D records
+```
+
+- 워크플로는 main의 `records/<주>.json`이 있으면 이어서 채운다. 리뷰 결과 artifact는 30일 뒤 사라지므로 7일 뒤 기록을 올려 두어야 14일 뒤 기록에 지적이 빠지지 않는다
+- 지난 주를 다시 모으려면 워크플로를 `week` 입력으로 실행한다
+- 다른 저장소의 기록은 아래 순서로 사람이 자기 권한으로 만든다
+
+아래는 2026-W52(12월 21일 ~ 27일)의 예다.
 
 ```sh
 # 1. GitHub에서 받기. 네트워크는 이 단계만 쓴다. GH_TOKEN에는 actions 읽기 권한이 필요하다

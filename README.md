@@ -33,6 +33,7 @@
 |---|---|---|
 | `.github/workflows/ci.yml` | 이 저장소 CI | 있음 |
 | `.github/workflows/weekly.yml` | 주간 개선 PR 워크플로 | 있음. 기록이 없어 지금은 `no_records` |
+| `.github/workflows/collect.yml` | 주간 기록 수집 워크플로. 결과는 artifact로만 남김 | 있음 |
 | `.github/workflows/review.yml` | 재사용 리뷰 워크플로(test·analyze·publish job 분리) | 있음. 연결한 모델 제공자가 없어 analyze job은 실패 |
 | `cmd/reviewbot/` | 검사·게시·채점·평가 CLI. 지금은 `validate`, `record`, `context`, `analyze`, `verify`, `plan`, `gate`, `score`, `collect`, `sample`, `labels`, `report`, `propose`, `eval`, `quiz generate`, `quiz score`, `doccheck` | 있음 |
 | `finding/` | 지적 형식과 검사, 비밀값 가림 | 있음 |
@@ -52,7 +53,7 @@
 | `doccheck/` | 지침 파일 해석, 문서 지침 대조의 답 검사 | 있음. 워크플로 연결은 없음 |
 | `goldset/` | 정답 PR 세트 | 형식 설명만 있음. 사례는 사람이 확정해 추가(#14) |
 | `examples/caller.yml` | 호출 저장소용 진입 워크플로 예시 | 있음 |
-| `scripts/` | publish job의 PR 읽기, analyze job의 리뷰 이력 읽기, 주간 기록용 PR 읽기, 개선 PR 열기, 워크플로 검사 | 있음 |
+| `scripts/` | publish job의 PR 읽기, analyze job의 리뷰 이력 읽기, 주간 기록용 주 계산과 PR 읽기, 개선 PR 열기, 워크플로 검사 | 있음 |
 | `docs/` | 설계 메모, 측정 결과 | `design/`, `reports/`(순서와 지표 설명만. 아직 보고 없음), `proposals/`(채택·거절 순서와 거절 기록), `eval/`(회귀 결과를 올리는 방법. 아직 결과 없음) |
 
 ## 권한 경계
@@ -67,6 +68,7 @@
 | test job | 없음 | `contents: read` GITHUB_TOKEN만. 비밀값 없음 | PR 코드(실행함) |
 | analyze job (지적·검증) | 있음 | 모델 API 키, `contents: read`, `actions: read` | PR diff, PR 본문, 파일 내용, test job 결과 요약 |
 | publish job | 없음(규칙 코드) | `pull-requests: write` GITHUB_TOKEN. 모델 키 없음 | analyze가 낸 지적 JSON(검사기 통과분만 사용) |
+| 주간 수집 job | 없음(규칙 코드) | 이 저장소 `actions: read`, `contents: read`, `pull-requests: read`. 비밀값 없음 | 이 저장소의 PR 목록·리뷰·댓글, 리뷰 결과 artifact, PR head의 커밋(실행하지 않음) |
 | 주간 개선 job | 없음(규칙 코드) | 이 저장소 `contents: write`, `pull-requests: write` | 없음(이 저장소 기록만 읽음) |
 
 - 변경 동작은 PR 댓글 게시와 이 저장소 개선 PR 열기 둘뿐이다
@@ -411,6 +413,7 @@ reviewbot collect --week <주> --repository <owner/name> --repo <clone> --ref <�
 reviewbot report --week <주> --records records --labels labels --out docs/reports/<주>.md
 ```
 
+- `collect` 워크플로가 월요일마다 이 저장소의 두 주를 모아 `reviewbot-weekly-records` artifact로 남긴다. 7일 창이 닫힌 가장 최근 주(`outdated_7d`가 채워짐)와 14일 창이 닫힌 가장 최근 주(놓침 후보까지 채워짐)다. `records/`에는 사람이 PR로 올린다
 - `collect`: 네트워크를 쓰지 않고 받은 파일과 로컬 git만 읽는다. `--out`이 있으면 다른 저장소의 PR과 기존 지적을 남긴다. 7일·14일 창이 안 끝난 채점은 `null`이다
 - 다시 실행할 때 clone에 리뷰한 커밋이 없으면(PR head를 fetch하지 않은 새 clone) 기존 채점(`followup`의 `covered_by` 포함)을 그대로 둔다. 기존 판정이 없는 지적은 `commit_missing`과 `covered_unknown`으로 남고, PR head를 fetch한 clone에서 다시 실행하면 채워진다. 채점이 덜 끝난 기존 PR이 `pulls.json`에 없으면 종료 코드 1이고 기록을 바꾸지 않는다
 - `report`: 반영과 확정된 놓침을 심각도별로 같은 표에 둔다. 라벨 파일이 없어도 만든다. 같은 입력이면 같은 바이트다
@@ -536,7 +539,9 @@ bash scripts/lint-workflows.sh
 - 못 함: `review.yml`을 GitHub에서 호출부터 게시까지 실행. 확인할 항목은 설계 문서 「확인한 것과 확인 못 한 것」에 있고 #9에서 확인
 - 못 함: 리뷰 게시 API가 `review.json`을 받는지. 쓰기 요청을 보내지 않음
 - 못 함: 실제 PR의 리뷰 댓글과 squash 머지에 `score` 실행
-- 못 함: 머지 7일 뒤 예약 실행, 결과의 온톨로지 반영
+- 확인: `collect.yml`에 적힌 단계를 가짜 `gh`와 고정 git 저장소로 차례로 실행해 7일·14일 채점이 든 기록이 나옴. `week-range.sh`의 날짜를 `weekly.Week`와 대조(2020~2032년)
+- 못 함: `collect` 워크플로의 GitHub 예약 실행. 적어 둔 읽기 권한 셋으로 모든 요청이 되는지
+- 못 함: 결과의 온톨로지 반영(ontology#36)
 - 확인: `weekly`·`sample`·`labels`의 단위 테스트(지어낸 기록·라벨). 표본 id는 구현과 따로 계산한 값과 비교. CI의 라벨 검사 단계는 PR 실행으로 확인
 - 못 함: 봇 지적이 든 실제 기록으로 `sample`·`labels` 실행
 - 확인: `report`·`collect`의 단위 테스트(지어낸 기록, 고정 git 저장소, 가짜 `gh`), 안전장치를 하나씩 빼면 해당 테스트가 실패함

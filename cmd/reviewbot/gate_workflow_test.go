@@ -53,20 +53,41 @@ func TestFetchHistoryFailsWhenListFails(t *testing.T) {
 	}
 }
 
-// gateStep은 review.yml에 적힌 재리뷰 판정 단계를 그대로 실행한다. 빌드한 reviewbot과 실제 규칙을 쓴다.
-func gateStep(t *testing.T, bin, repoDir, base, head string, records []map[string]any) (output, summary string, err error) {
+// runStep은 워크플로 파일에 적힌 단계의 run을 dir에서 그대로 실행한다.
+func runStep(t *testing.T, workflow, job, step, dir string, env ...string) error {
 	t.Helper()
-	wf, err := parseYAML([]byte(readSource(t, reviewWorkflow)))
+	wf, err := parseYAML([]byte(readSource(t, workflow)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	steps, _ := asMap(asMap(wf["jobs"])["analyze"])["steps"].([]any)
-	i := slices.IndexFunc(steps, func(s any) bool { return asMap(s)["id"] == "gate" })
+	steps, _ := asMap(asMap(wf["jobs"])[job])["steps"].([]any)
+	i := slices.IndexFunc(steps, func(s any) bool { return asMap(s)["name"] == step })
 	if i < 0 {
-		t.Fatal("analyze job에 재리뷰 판정 단계가 없다")
+		t.Fatalf("%s job에 %s 단계가 없다", job, step)
 	}
 	script, _ := asMap(steps[i])["run"].(string)
+	// Actions가 shell을 적지 않은 run에 쓰는 것과 같은 꼴이다.
+	cmd := stdexec.Command("bash", "-e", writeFile(t, t.TempDir(), "step.sh", script))
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
+	msg, err := cmd.CombinedOutput()
+	t.Logf("%s", msg)
+	return err
+}
 
+// buildReviewbot은 bin/reviewbot을 빌드하고 폴더를 돌려준다.
+func buildReviewbot(t *testing.T) string {
+	t.Helper()
+	bin := t.TempDir()
+	if msg, err := stdexec.Command("go", "build", "-o", filepath.Join(bin, "reviewbot"), ".").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, msg)
+	}
+	return bin
+}
+
+// gateStep은 재리뷰 판정 단계를 실행한다. 빌드한 reviewbot과 실제 규칙을 쓴다.
+func gateStep(t *testing.T, bin, repoDir, base, head string, records []map[string]any) (output, summary string, err error) {
+	t.Helper()
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -86,22 +107,14 @@ func gateStep(t *testing.T, bin, repoDir, base, head string, records []map[strin
 	writeFile(t, history, "record.json", historyJSON(t, records))
 	writeFile(t, history, "result.json", historyJSON(t, nil))
 	outFile, sumFile := writeFile(t, temp, "output", ""), writeFile(t, temp, "summary", "")
-	// Actions가 shell을 적지 않은 run에 쓰는 것과 같은 꼴이다.
-	cmd := stdexec.Command("bash", "-e", writeFile(t, temp, "step.sh", script))
-	cmd.Dir = work
-	cmd.Env = append(os.Environ(), "RUNNER_TEMP="+temp, "GITHUB_RUN_ID=100", "PR_NUMBER=12", "BASE_SHA="+base, "HEAD_SHA="+head,
-		"GITHUB_OUTPUT="+outFile, "GITHUB_STEP_SUMMARY="+sumFile)
-	msg, err := cmd.CombinedOutput()
-	t.Logf("%s", msg)
+	err = runStep(t, reviewWorkflow, "analyze", "재리뷰 판정", work, "RUNNER_TEMP="+temp, "GITHUB_RUN_ID=100", "PR_NUMBER=12",
+		"BASE_SHA="+base, "HEAD_SHA="+head, "GITHUB_OUTPUT="+outFile, "GITHUB_STEP_SUMMARY="+sumFile)
 	return readSource(t, outFile), readSource(t, sumFile), err
 }
 
 // 상한 다음 실행은 모델 단계를 여는 출력이 false다. 판정하지 못하면 출력 없이 실패한다.
 func TestReviewWorkflowGateStep(t *testing.T) {
-	bin := t.TempDir()
-	if msg, err := stdexec.Command("go", "build", "-o", filepath.Join(bin, "reviewbot"), ".").CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, msg)
-	}
+	bin := buildReviewbot(t)
 	repo, base, _, head := twoCommits(t)
 	for _, c := range []struct {
 		name, head string
