@@ -436,9 +436,10 @@ reviewbot report --week <주> --records records --labels labels --out docs/repor
 ```
 
 - `collect` 워크플로가 월요일마다 이 저장소의 두 주를 모아 `reviewbot-weekly-records` artifact로 남긴다. 7일 창이 닫힌 가장 최근 주(`outdated_7d`가 채워짐)와 14일 창이 닫힌 가장 최근 주(놓침 후보까지 채워짐)다. `records/`에는 사람이 PR로 올린다
-- `collect`: 네트워크를 쓰지 않고 받은 파일과 로컬 git만 읽는다. `--out`이 있으면 다른 저장소의 PR과 기존 지적을 남긴다. 7일·14일 창이 안 끝난 채점은 `null`이다
+- 30일·90일 창이 닫힌 가장 최근 주도 하나씩 더 모은다. 리뷰 결과 artifact가 사라진 뒤라 main에 `records/<주>.json`이 있는 주만 이어서 채우고, 없으면 실행 요약에 건너뛴 주를 적는다
+- `collect`: 네트워크를 쓰지 않고 받은 파일과 로컬 git만 읽는다. `--out`이 있으면 다른 저장소의 PR과 기존 지적을 남긴다. 창(7일, 14일, 30일, 90일)이 안 끝난 채점은 `null`이다
 - 다시 실행할 때 clone에 리뷰한 커밋이 없으면(PR head를 fetch하지 않은 새 clone) 기존 채점(`followup`의 `covered_by` 포함)을 그대로 둔다. 기존 판정이 없는 지적은 `commit_missing`과 `covered_unknown`으로 남고, PR head를 fetch한 clone에서 다시 실행하면 채워진다. 채점이 덜 끝난 기존 PR이 `pulls.json`에 없으면 종료 코드 1이고 기록을 바꾸지 않는다
-- `report`: 반영과 확정된 놓침을 심각도별로 같은 표에 둔다. 라벨 파일이 없어도 만든다. 같은 입력이면 같은 바이트다
+- `report`: 반영과 확정된 놓침을 심각도별로 같은 표에 둔다. 라벨 파일이 없어도 만든다. 30일이나 90일 채점이 있으면 그 안에 되돌림·후속 수정이 있는 PR의 비율을 14일과 나란히 적는다. 같은 입력이면 같은 바이트다
 - 종료 코드: 0 완료, 1 입력 해석 불가·끝나지 않은 주·채점 실패, 2 사용법·파일 입출력(`collect`의 입력 파일 없음, `report`의 기록 파일 없음 포함)
 
 ## 개선 PR
@@ -581,7 +582,9 @@ bash scripts/lint-workflows.sh
 - 확인: 이 저장소의 병합 PR 12건에 `FollowUps` 실행(시각만 창 뒤로 둠). squash 이력에서 오류 없이 끝남
 - 확인: 머지 90일이 지난 공개 저장소(`spf13/cobra`)의 PR 6건에 `score followup --days 14·30·90` 실행. 오류 없이 끝났고 후보는 `same_lines` 1건
 - 못 함: 봇이 리뷰한 PR에 창이 끝난 뒤 `score followup` 실행, 예약 실행
-- 못 함: 30일·90일 채점을 주간 기록과 보고에 넣는 일. `score followup`의 결과 파일로만 나온다
+- 확인: 30일·90일 채점을 주간 기록과 보고에 넣는 것의 단위 테스트(고정 git 저장소, 지어낸 기록), `collect.yml`이 고르는 주
+- 못 함: 실제 기록의 30일·90일 채점. `records/`에 기록이 아직 없다
+- 못 함: 14일 뒤에 생긴 놓침 후보에 라벨을 다는 일. 30일·90일은 판정만 남고 후보는 `score followup`의 결과 파일에만 나온다
 - 못 함: 수정 신호가 실제 fix PR을 잡는 비율. rebase 머지 저장소의 PR 목록 `merge_commit_sha` 대응
 - 못 함: 실제 모델 출력이 이 형식과 얼마나 맞는지(`bad_json`·`missing_field` 비율)
 - 못 함: GitHub가 `＠`를 멘션으로 처리하지 않는지, `&lt;`·`&amp;#64;`가 화면에 어떻게 보이는지. 테스트 저장소 PR 댓글로 확인해야 한다

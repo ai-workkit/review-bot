@@ -172,3 +172,37 @@ func TestReportReviewWaitOddAndNone(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// 채점 전과 판정 불가는 분모에서 빼고, 14일과 나란히 PR 수로 센다.
+func TestReportLateWindows(t *testing.T) {
+	yes, no := true, false
+	rec := Record{Version: RecordVersion, Week: testWeek.String(), PRs: []PR{
+		{Repository: "example/repo", PRNumber: 1, Followup: &score.Followup{Value: &yes},
+			Fixed30d: &Decision{Value: &yes}, Fixed90d: &Decision{Value: &yes}},
+		{Repository: "example/repo", PRNumber: 2, Followup: &score.Followup{Value: &no},
+			Fixed30d: &Decision{Value: &yes}},
+		{Repository: "example/repo", PRNumber: 3, Followup: &score.Followup{Value: &no},
+			Fixed30d: &Decision{Undecidable: score.ReasonUntracked}},
+		{Repository: "other/repo", PRNumber: 1},
+	}}
+	const want = `
+## 머지 뒤 되돌림·후속 수정이 있는 PR
+
+| 창 | PR |
+|---|---|
+| 14일 | 1/3 (33.3%), 제외 1 |
+| 30일 | 2/2 (100.0%), 제외 2 |
+| 90일 | 1/1 (100.0%), 제외 3 |
+`
+	if got := Tally(rec, nil).Markdown(); !strings.HasSuffix(got, want) {
+		t.Errorf("보고 = %s", got)
+	}
+
+	// 30일 창이 끝나기 전의 보고에는 이 절이 없다.
+	for i := range rec.PRs {
+		rec.PRs[i].Fixed30d, rec.PRs[i].Fixed90d = nil, nil
+	}
+	if got := Tally(rec, nil).Markdown(); strings.Contains(got, "되돌림·후속 수정이 있는 PR") {
+		t.Errorf("채점 전 보고 = %s", got)
+	}
+}

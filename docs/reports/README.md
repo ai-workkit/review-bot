@@ -11,6 +11,7 @@ gh run download <실행 ID> -R <owner/repo> -n reviewbot-weekly-records -D recor
 ```
 
 - 워크플로는 main의 `records/<주>.json`이 있으면 이어서 채운다. 리뷰 결과 artifact는 30일 뒤 사라지므로 7일 뒤 기록을 올려 두어야 14일 뒤 기록에 지적이 빠지지 않는다
+- 30일·90일 창이 닫힌 주도 main에 기록이 있으면 함께 모은다. 그 기록을 올린 뒤 `report`를 다시 실행하면 「머지 뒤 되돌림·후속 수정이 있는 PR」 절이 생긴다
 - 지난 주를 다시 모으려면 워크플로를 `week` 입력으로 실행한다
 - 다른 저장소의 기록은 아래 순서로 사람이 자기 권한으로 만든다
 
@@ -35,7 +36,7 @@ reviewbot report --week 2026-W52 --records records --labels labels --out docs/re
 ```
 
 - `collect`와 `report`는 끝난 주만 받는다
-- `collect`는 7일 뒤, 14일 뒤에 다시 실행해 `null`로 남은 채점을 채운다. 기존 기록의 지적은 artifact가 만료돼도(30일) 남는다
+- `collect`는 7일, 14일, 30일, 90일 뒤에 다시 실행해 `null`로 남은 채점을 채운다. 기존 기록의 지적은 artifact가 만료돼도(30일) 남는다
 - clone에 리뷰한 커밋이 없으면 기존 채점을 그대로 둔다. 처음 채점하는 지적은 `commit_missing`이 되고 놓침 후보의 `covered_unknown`에 남는다. 후보에 라벨을 달기 전에 PR head를 fetch한 clone으로 `collect`를 다시 실행해 채운다
 - 채점이 덜 끝난 기존 PR이 `pulls.json`에 없다는 오류가 나면 같은 base 브랜치로 `fetch-week.sh`를 다시 실행한다
 - PR head를 fetch하지 않으면 squash 머지한 PR의 `applied_before_merge`가 `commit_missing`(판정 불가)이 된다
@@ -55,6 +56,7 @@ reviewbot report --week 2026-W52 --records records --labels labels --out docs/re
 | Outdated | 머지 뒤 7일 안에 지적 줄이 바뀐 비율(`outdated_7d`) |
 | 제외 | 판정 불가와 채점 전. 분모에서 뺌 |
 | 확정된 놓침 | 놓침 후보 가운데 `missed` 라벨. 심각도는 라벨의 `severity` |
+| 되돌림·후속 수정이 있는 PR | 머지 뒤 14일, 30일, 90일 안에 `revert`나 `fix`가 있는 PR의 비율. 봇이 지적했는지와 관계없음 |
 | 첫 사람 리뷰까지 시간 | 마지막 `ready_for_review`(없으면 PR 생성)부터 작성자가 아닌 사람의 머지 전 첫 리뷰까지 |
 
 - 분모가 0이면 0%가 아니라 `0/0 (표본 없음)`으로 적는다
