@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: osc52-from-unfocused-tab
+    path: crates/bt-app/src/app.rs
+    start_line: 859
+    end_line: 866
+    category: security
+    note: '보고 있지 않은 탭의 OSC 52 쓰기도 클립보드에 넣는다. 뒤쪽 탭의 출력이 몰래 클립보드를 바꿔 다음 붙여넣기에 명령을 끼워 넣을 수 있다. 고친 커밋 68c26c155.'

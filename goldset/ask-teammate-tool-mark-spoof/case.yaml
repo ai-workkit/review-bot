@@ -1,0 +1,6 @@
+version: 1
+repository: ai-workkit/ask-teammate
+base_sha: da6e58d40cb17ef83d5ea3bfd975e86a4b4f34e2
+head_sha: 65283310e79ca5c588ba72e3899c27799e90ad3f
+origin: history
+license: MIT

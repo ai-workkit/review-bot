@@ -1,0 +1,730 @@
+diff --git a/README.md b/README.md
+index 796807f7..3697b9e1 100644
+--- a/README.md
++++ b/README.md
+@@ -116,6 +116,7 @@ sequenceDiagram
+ | **Next.js 단일 앱 + Server-Sent Events** | 오래 걸리는 샌드박스·에이전트 작업의 진행 상황을 한 프로세스에서 실시간으로 보내기 위해 | [ADR-015](docs/decisions.md#adr-015-스튜디오-서버-nextjs-단일-앱과-server-sent-events) |
+ | **작업 복사본을 Git 체크포인트로 관리** | "완료로 인정하지 않음"을 넘어 실패한 변경이 실제로 남지 않게 하기 위해 | [ADR-018](docs/decisions.md#adr-018-세션-체크포인트-검증을-통과한-변경만-남긴다) |
+ | **로컬 로그인 계정 모드는 명시적으로 켜고, 기본 도구를 모두 끔** | 로그인 흐름 없이 본인 PC에서만 쓰고, 모델이 샌드박스와 작업 공간 규칙을 우회하지 못하게 하기 위해 | [ADR-019](docs/decisions.md#adr-019-로컬-로그인-계정으로-실행-api-키-없이-개인-pc에서만) |
++| **코드 탭은 에이전트의 쓰기 도구 결과·요청 완료·체크포인트 이벤트로 다시 불러오고, 읽기는 에이전트 작업 공간 규칙과 시크릿 가림을 그대로 씀** | 요청이 끝나기 전에 무엇을 바꾸는지 보여 주되, 새 이벤트나 파일 감시 없이 두 실행 모드에서 똑같이 동작하고 생성물·`.env`·시크릿이 화면으로 새지 않게 하기 위해 | [ADR-034](docs/decisions.md#adr-034-실시간-코드-보기-에이전트-이벤트로-다시-불러오고-읽기는-작업-공간-규칙을-따른다) |
+ | **원격 미리보기는 `<서비스>--<세션>--<토큰>.<도메인>` 호스트로 받아 경로 그대로 넘기고, Host·Origin을 샌드박스 쪽 주소로 바꿈** | 경로 접두사 프록시는 앱의 절대 경로 자원과 HMR을 깨뜨리고, 서비스 포트를 공개하면 루프백 공개 원칙이 무너지므로. 템플릿의 개발 출처 허용을 고치지 않고 다른 PC에서 미리보기를 열기 위해 | [ADR-033](docs/decisions.md#adr-033-원격-미리보기-호스트-이름으로-나누는-게이트웨이가-경로를-그대로-넘긴다) |
+ | **모노레포 하위 폴더는 명시하면 저장소 전체를 복제하고, 경로 변환은 체크포인트 저장소가 맡음** | 체크포인트 커밋을 그대로 저장소의 PR로 넘기면서 서비스 재시작·게이트는 프로젝트 기준 경로를 그대로 쓰고, 우연히 상위 저장소가 있는 폴더가 원격에 연결되지 않게 하기 위해 | [ADR-032](docs/decisions.md#adr-032-모노레포-하위-폴더-저장소-전체를-복제하고-경로는-프로젝트-기준으로-바꾼다) |
+ | **조작 계층(헤더·탭·대화)만 유리로 띄우고 읽는 영역은 불투명하게, 고대비·강제 색상·투명도 줄이기 설정에는 대체 스타일** | Liquid Glass의 깊이감을 주면서 로그·diff·게이트 결과의 가독성을 지키고, 브라우저마다 다르게 보이는 굴절 효과 대신 널리 지원되는 흐림만 쓰기 위해 | [ADR-031](docs/decisions.md#adr-031-화면-디자인-조작-계층만-유리로-띄우고-읽는-영역은-불투명하게-둔다) |
+@@ -258,6 +259,7 @@ studio │ Ctrl+C로 종료합니다
+ |---|---|
+ | 화면 (web) | 샌드박스의 Next.js 앱을 iframe으로 보여 줍니다. 서비스가 재시작돼 포트가 바뀌어도 입력한 경로를 유지한 채 새 주소를 따라갑니다 |
+ | API (api) | 실행 중인 서버에서 추출한 OpenAPI로 엔드포인트와 스키마를 보여 주고, 스튜디오 서버를 거쳐 요청을 보냅니다 |
++| 코드 | 샌드박스에서 도는 프로젝트 파일을 봅니다. 마지막 체크포인트 이후 추가·수정·삭제한 파일을 먼저 보여 주고 파일마다 변경 내용을 볼 수 있습니다. 에이전트가 파일을 쓰거나 고치면 요청이 끝나기 전에 바로 반영하고, 그 파일로 따라갑니다. 생성물과 `.env`는 에이전트 작업 공간과 같은 규칙으로 빼고, 시크릿 값은 가려서 보여 줍니다 |
+ | 기록 | 검증을 통과한 요청마다 남은 체크포인트와 변경 내역을 보고, 이전 시점으로 되돌립니다 |
+ | 로그 | web, api, db 로그를 서비스별로 걸러 봅니다 |
+ | 리소스 | 컨테이너별 CPU·메모리와 한도 대비 사용률, 종료 이유(메모리 부족 종료 포함), 로그에서 뽑은 최근 단계를 5초마다 보여 줍니다 |
+@@ -353,7 +355,7 @@ resources:
+ | Ctrl+C 신호가 여러 번 들어올 때 | 정리가 끝까지 완료됨 (tsx와 node에 SIGINT를 동시에 보내 재현) |
+ | 종료 후 정리 | 컨테이너 0개, 샌드박스 볼륨 0개. 공유 캐시 볼륨(Gradle, pnpm)은 유지 |
+ | 두 번째 기동 | 처음에는 늦어도 43초 안에 준비. 단계별로 측정해 병목(api의 Gradle 기동·설정)을 찾은 뒤 **13.4초 → 10.9초** (`pnpm bench:boot`, 3회 10.8~10.9초) |
+-| 단위 테스트 / 타입 체크 | 223개 통과 / 패키지 5개 통과 |
++| 단위 테스트 / 타입 체크 | 225개 통과 / 패키지 5개 통과 |
+ 
+ ### 에이전트 루프 (`pnpm e2e:agent`, 실제 Docker 샌드박스)
+ 
+@@ -591,6 +593,20 @@ orders 예제를 독립 Git 저장소로 만들고, 리뷰어가 세션 브랜
+ 
+ 설계 근거는 [ADR-032](docs/decisions.md#adr-032-모노레포-하위-폴더-저장소-전체를-복제하고-경로는-프로젝트-기준으로-바꾼다)에 있습니다.
+ 
++### 실시간 코드 보기 (데모 모드 · 실제 Docker · Playwright)
++
++코드 탭을 연 채 첫 데모 요청을 보냈습니다.
++
++| 시점 | 결과 |
++|---|---|
++| 요청 전 | 모든 파일 39개, 바뀐 파일 0개 |
++| 요청을 보내고 1.8초 뒤 (게이트 확인 중) | 바뀐 파일 5개. 따라가기가 에이전트가 방금 쓴 `web/app/orders/page.tsx`를 열어 새 내용을 줄 번호와 함께 보여 줌 |
++| 요청 완료 (약 26초) | 체크포인트로 저장돼 바뀐 파일 0개, 모든 파일 44개 |
++| 두 번째 요청 처리 중 | 바뀐 파일 4개를 "수정"·"추가"로 구분하고, 고른 파일의 체크포인트 이후 diff를 보여 줌. 완료 뒤 0개 |
++| 콘솔 | 오류 없음 |
++
++설계 근거는 [ADR-034](docs/decisions.md#adr-034-실시간-코드-보기-에이전트-이벤트로-다시-불러오고-읽기는-작업-공간-규칙을-따른다)에 있습니다.
++
+ ### 원격 미리보기 게이트웨이 (데모 모드 · 실제 Docker · `preview.localhost`)
+ 
+ `B_STUDIO_PREVIEW_DOMAIN=preview.localhost`로 스튜디오를 띄우고, 게이트웨이(포트 4100)에 호스트 이름으로 요청했습니다.
+@@ -635,6 +651,7 @@ orders 예제를 독립 Git 저장소로 만들고, 리뷰어가 세션 브랜
+ - **정책 프록시의 범위**: 가림은 필드 이름 기준이라 다른 이름의 필드나 자유 텍스트 안의 개인정보는 가리지 못합니다. 가릴 필드가 있는 API의 JSON이 아닌 응답은 넘기지 않고, 본문은 5MB까지, HTTP(S) API만 다룹니다. 실제 사내망 API가 아니라 Docker 호스트의 가짜 API로 확인했습니다.
+ - **시크릿 가림의 범위**: 문자열 일치(원래 값, URL 인코딩, base64)로 찾으므로 값을 쪼개거나 다른 방식으로 바꾸면 가려지지 않습니다. Docker 호스트에서는 `docker inspect`·`docker logs`로 값이 보입니다. 게이트의 시크릿 실패 문구와 세션 시작 거부 문구는 스튜디오 화면이 아니라 코드 경로와 API 매핑으로만 확인했습니다.
+ - **화면 디자인의 범위**: Chromium(Playwright)으로만 확인했고 Safari·Firefox에서는 열어 보지 않았습니다. `prefers-reduced-transparency`는 흉내 내지 못해 확인하지 않았고, 흐림 효과의 렌더링 비용도 측정하지 않았습니다.
++- **코드 보기의 범위**: 읽기 전용이고 목록은 파일 500개까지입니다. 파일 시스템을 감시하지 않아, 서비스 안에서 명령이 만든 파일은 다음 쓰기·요청 완료·체크포인트 때 반영됩니다. 로컬 로그인 계정 모드에서는 실제 모델로 확인하지 않았습니다.
+ - **원격 미리보기의 범위**: 게이트웨이는 루프백 바인드와 `preview.localhost`로 같은 PC에서만 실측했고, 다른 PC·실제 와일드카드 DNS·TLS 리버스 프록시·Kubernetes 제공자로는 확인하지 않았습니다. 스튜디오에 사용자 인증이 없어 토큰이 든 주소를 아는 사람은 누구나 미리보기를 볼 수 있습니다.
+ - **네트워크 격리의 범위**: 외부로는 허용한 호스트의 HTTP(S)만 나갈 수 있고, 허용은 호스트 단위라 경로·메서드를 가리지 않습니다. 프록시 설정을 따르지 않는 도구는 이름 풀이부터 실패하며 감사 로그에도 남지 않습니다. 사용자 compose의 `JAVA_TOOL_OPTIONS`와 프록시 변수는 override 값으로 덮어씁니다. FastAPI 템플릿(uv)의 프록시 경유 설치는 실행해 보지 않았습니다.
+ 
+@@ -679,6 +696,7 @@ orders 예제를 독립 Git 저장소로 만들고, 리뷰어가 세션 브랜
+ - [x] **세션 복구**: 세션 상태를 작업 복사본에 저장하고, 서버가 다시 시작되면 남은 샌드박스를 정리하고, 같은 세션을 새 샌드박스에서 마지막 체크포인트와 DB 상태로 이어서 작업
+ - [x] **원격 변경 가져오기**: 리뷰어가 세션 브랜치에 올린 커밋을 병합 커밋으로 가져와 검증 게이트로 확인하고, 충돌하거나 검증에 실패하면 가져오기 전 상태로 둠
+ - [x] **모노레포 하위 폴더**: `repository.monorepo`로 켜면 상위 저장소 전체를 복제해 세션 브랜치로 작업하고, 체크포인트·되돌리기·diff는 프로젝트 기준 경로로 다룸
++- [x] **실시간 코드 보기**: 코드 탭에서 파일과 체크포인트 이후 변경을 보고, 에이전트가 파일을 쓰는 순간 반영하며 그 파일로 따라감
+ - [x] **원격 미리보기**: 서비스·세션·토큰을 호스트 이름에 담은 게이트웨이가 HTTP와 HMR 웹소켓을 경로 그대로 넘겨, 다른 PC의 브라우저에서도 미리보기를 엶
+ - [x] **화면 디자인**: 조작 계층만 유리로 띄우는 Liquid Glass 스타일, 다크 모드, 고대비·강제 색상·투명도 줄이기 대체 스타일
+ - [x] **기동 최적화**: 단계별 측정으로 병목을 찾고, 입력 파일 해시별 스냅샷 볼륨과 Gradle 캐시로 준비 시간 13.4초 → 10.9초
+diff --git a/apps/studio/app/api/sessions/[id]/files/content/route.ts b/apps/studio/app/api/sessions/[id]/files/content/route.ts
+new file mode 100644
+index 00000000..e4c9ad1e
+--- /dev/null
++++ b/apps/studio/app/api/sessions/[id]/files/content/route.ts
+@@ -0,0 +1,14 @@
++import { errorResponse, StudioError } from '@/lib/server/errors';
++import { readCodeFile } from '@/lib/server/sessions';
++
++/** 코드 화면에서 연 파일의 내용과 변경 내용. 경로는 프로젝트 루트 기준이고 작업 공간 규칙으로 검사한다 */
++export async function GET(request: Request, context: RouteContext<'/api/sessions/[id]/files/content'>) {
++  try {
++    const { id } = await context.params;
++    const file = new URL(request.url).searchParams.get('path');
++    if (!file) throw new StudioError(400, 'path가 필요합니다');
++    return Response.json(await readCodeFile(id, file));
++  } catch (error) {
++    return errorResponse(error);
++  }
++}
+diff --git a/apps/studio/app/api/sessions/[id]/files/route.ts b/apps/studio/app/api/sessions/[id]/files/route.ts
+new file mode 100644
+index 00000000..c8765114
+--- /dev/null
++++ b/apps/studio/app/api/sessions/[id]/files/route.ts
+@@ -0,0 +1,12 @@
++import { errorResponse } from '@/lib/server/errors';
++import { listCodeFiles } from '@/lib/server/sessions';
++
++/** 코드 화면의 파일 목록과 마지막 체크포인트 이후 바뀐 파일 */
++export async function GET(_request: Request, context: RouteContext<'/api/sessions/[id]/files'>) {
++  try {
++    const { id } = await context.params;
++    return Response.json(await listCodeFiles(id));
++  } catch (error) {
++    return errorResponse(error);
++  }
++}
+diff --git a/apps/studio/components/code-panel.tsx b/apps/studio/components/code-panel.tsx
+new file mode 100644
+index 00000000..f782a378
+--- /dev/null
++++ b/apps/studio/components/code-panel.tsx
+@@ -0,0 +1,210 @@
++"use client";
++
++import { useEffect, useMemo, useState } from "react";
++import { latestWrite, type SessionView } from "@/lib/session-view";
++import type { CodeFile, CodeTree } from "@/lib/studio-events";
++import { DiffView } from "./diff-view";
++
++const CHANGE_LABEL = { added: "추가", modified: "수정", deleted: "삭제" } as const;
++const CHANGE_TONE = { added: "text-pass", modified: "text-wait", deleted: "text-fail" } as const;
++
++/**
++ * 샌드박스에서 실제로 도는 코드. 에이전트가 파일을 쓰거나 고칠 때마다 이벤트 스트림을 따라 다시 불러와,
++ * 요청이 끝나기 전에도 무엇을 바꾸고 있는지 볼 수 있다
++ */
++export function CodePanel({ view }: { view: SessionView }) {
++  const { snapshot, chat } = view;
++  const write = useMemo(() => latestWrite(chat), [chat]);
++  const [tree, setTree] = useState<CodeTree>();
++  const [selected, setSelected] = useState<string>();
++  const [file, setFile] = useState<CodeFile | { path: string; error: string }>();
++  const [showDiff, setShowDiff] = useState(false);
++  const [follow, setFollow] = useState(true);
++  const [error, setError] = useState<string>();
++
++  // 쓰기, 요청 완료, 체크포인트·되돌리기·가져오기가 일어날 때마다 목록을 새로 받는다
++  const revision = `${write.count}|${view.completedRuns}|${snapshot.checkpoints[0]?.sha ?? ""}|${snapshot.status}`;
++  const active = follow && write.path ? write.path : selected;
++
++  useEffect(() => {
++    let cancelled = false;
++    fetch(`/api/sessions/${snapshot.id}/files`)
++      .then(async (response) => {
++        const data = await response.json();
++        if (cancelled) return;
++        if (response.ok) {
++          setTree(data as CodeTree);
++          setError(undefined);
++        } else setError(data.error ?? "파일 목록을 불러오지 못했습니다");
++      })
++      .catch((reason: unknown) => !cancelled && setError(String(reason)));
++    return () => {
++      cancelled = true;
++    };
++  }, [snapshot.id, revision]);
++
++  useEffect(() => {
++    if (!active) return;
++    let cancelled = false;
++    fetch(`/api/sessions/${snapshot.id}/files/content?path=${encodeURIComponent(active)}`)
++      .then(async (response) => {
++        const data = await response.json();
++        if (!cancelled) setFile(response.ok ? (data as CodeFile) : { path: active, error: data.error ?? "파일을 열지 못했습니다" });
++      })
++      .catch((reason: unknown) => !cancelled && setFile({ path: active, error: String(reason) }));
++    return () => {
++      cancelled = true;
++    };
++  }, [snapshot.id, active, revision]);
++
++  const changes = tree?.changes ?? [];
++  const changeOf = (path: string) => changes.find((change) => change.file === path)?.change;
++  const open = (path: string) => {
++    setFollow(false);
++    setSelected(path);
++    setShowDiff(false);
++  };
++
++  return (
++    <div className="grid h-full min-h-0 grid-cols-1 md:grid-cols-[18rem_minmax(0,1fr)]">
++      <aside className="min-h-0 overflow-y-auto border-b border-line md:border-r md:border-b-0" aria-label="파일">
++        <div className="border-b border-line px-4 py-3">
++          <label className="flex items-center gap-2 text-sm">
++            <input type="checkbox" checked={follow} onChange={(event) => setFollow(event.target.checked)} className="accent-ink" />
++            에이전트가 고치는 파일 따라가기
++          </label>
++          <p className="mt-1 text-xs leading-5 text-muted">
++            {snapshot.running ? "요청을 처리하는 중입니다. 파일을 쓰면 바로 반영됩니다." : "마지막 체크포인트 이후 바뀐 파일을 먼저 보여 줍니다."}
++          </p>
++        </div>
++
++        {error && <p className="px-4 py-3 text-sm text-fail">{error}</p>}
++
++        <h3 className="px-4 pt-3 text-sm font-semibold">바뀐 파일 {changes.length}개</h3>
++        <ul className="px-2 py-1">
++          {changes.length === 0 && <li className="px-2 py-1 text-xs text-muted">체크포인트 이후 바뀐 파일이 없습니다.</li>}
++          {changes.map((change) => (
++            <li key={change.file}>
++              <FileButton path={change.file} active={active === change.file} onOpen={open} badge={change.change} fresh={write.path === change.file} />
++            </li>
++          ))}
++        </ul>
++
++        <h3 className="border-t border-line px-4 pt-3 text-sm font-semibold">모든 파일 {tree ? `${tree.files.length}개` : ""}</h3>
++        <ul className="px-2 py-1 pb-3">
++          {tree?.files.map((path) => (
++            <li key={path}>
++              <FileButton path={path} active={active === path} onOpen={open} badge={changeOf(path)} fresh={false} />
++            </li>
++          ))}
++          {tree?.truncated && <li className="px-2 py-1 text-xs text-muted">파일이 많아 목록을 줄였습니다.</li>}
++        </ul>
++      </aside>
++
++      <section className="flex min-h-0 flex-col" aria-label="파일 내용">
++        {!file || file.path !== active ? (
++          <p className="p-6 text-sm text-muted">{active ? "파일을 불러오는 중" : "왼쪽에서 파일을 고르세요."}</p>
++        ) : "error" in file ? (
++          <p className="p-6 text-sm text-fail">{file.error}</p>
++        ) : (
++          <>
++            <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
++              <span className="min-w-0 truncate font-mono text-sm" title={file.path}>
++                {file.path}
++              </span>
++              {file.change && <span className={`text-xs font-medium ${CHANGE_TONE[file.change]}`}>{CHANGE_LABEL[file.change]}</span>}
++              {write.path === file.path && snapshot.running && <span className="text-xs text-wait motion-safe:animate-pulse">방금 에이전트가 고침</span>}
++              {file.patch && (
++                <div className="ml-auto flex gap-1" role="group" aria-label="보기">
++                  <button
++                    type="button"
++                    aria-pressed={!showDiff}
++                    onClick={() => setShowDiff(false)}
++                    className={`rounded-full px-3 py-1 text-xs ${!showDiff ? "bg-ink text-panel" : "text-muted hover:text-ink"}`}
++                  >
++                    내용
++                  </button>
++                  <button
++                    type="button"
++                    aria-pressed={showDiff}
++                    onClick={() => setShowDiff(true)}
++                    className={`rounded-full px-3 py-1 text-xs ${showDiff ? "bg-ink text-panel" : "text-muted hover:text-ink"}`}
++                  >
++                    체크포인트 이후 변경
++                  </button>
++                </div>
++              )}
++            </div>
++            <div className="min-h-0 flex-1 overflow-auto">
++              {showDiff && file.patch ? (
++                <div className="p-3">
++                  <DiffView patch={file.patch} />
++                </div>
++              ) : file.binary ? (
++                <p className="p-6 text-sm text-muted">바이너리 파일이라 내용을 표시하지 않습니다.</p>
++              ) : file.content === undefined ? (
++                <div className="p-3">
++                  <p className="pb-2 text-sm text-muted">체크포인트 이후 삭제한 파일입니다.</p>
++                  {file.patch && <DiffView patch={file.patch} />}
++                </div>
++              ) : (
++                <CodeLines content={file.content} />
++              )}
++            </div>
++          </>
++        )}
++      </section>
++    </div>
++  );
++}
++
++function FileButton({
++  path,
++  active,
++  onOpen,
++  badge,
++  fresh,
++}: {
++  path: string;
++  active: boolean;
++  onOpen: (path: string) => void;
++  badge?: "added" | "modified" | "deleted";
++  fresh: boolean;
++}) {
++  const slash = path.lastIndexOf("/");
++  return (
++    <button
++      type="button"
++      onClick={() => onOpen(path)}
++      aria-current={active}
++      title={path}
++      className={`flex w-full items-baseline gap-2 rounded px-2 py-1 text-left font-mono text-xs ${active ? "bg-ground" : "hover:bg-ground"}`}
++    >
++      {/* 경로가 길어 잘릴 때 파일 이름이 가려지지 않게 이름을 먼저, 폴더를 뒤에 흐리게 둔다 */}
++      <span className="min-w-0 flex-1 truncate">
++        {path.slice(slash + 1)}
++        {slash >= 0 && <span className="ml-2 text-muted">{path.slice(0, slash)}</span>}
++      </span>
++      {fresh && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-wait" />}
++      {badge && <span className={`shrink-0 ${CHANGE_TONE[badge]}`}>{CHANGE_LABEL[badge]}</span>}
++    </button>
++  );
++}
++
++/** 줄 번호와 함께 보여 준다. 긴 줄은 가로로 스크롤한다 */
++function CodeLines({ content }: { content: string }) {
++  const lines = content.split("\n");
++  if (lines.at(-1) === "") lines.pop();
++  return (
++    <pre className="min-w-max py-2 font-mono text-xs leading-5">
++      {lines.map((line, index) => (
++        <div key={index} className="flex">
++          <span aria-hidden className="w-12 shrink-0 pr-3 text-right text-muted select-none">
++            {index + 1}
++          </span>
++          <span className="pr-4 whitespace-pre">{line || " "}</span>
++        </div>
++      ))}
++    </pre>
++  );
++}
+diff --git a/apps/studio/components/preview-panel.tsx b/apps/studio/components/preview-panel.tsx
+index 63824929..6363548f 100644
+--- a/apps/studio/components/preview-panel.tsx
++++ b/apps/studio/components/preview-panel.tsx
+@@ -4,6 +4,7 @@ import { useState } from "react";
+ import type { SessionView } from "@/lib/session-view";
+ import type { ExternalApiView, ServiceView } from "@/lib/studio-events";
+ import { ApiExplorer } from "./api-explorer";
++import { CodePanel } from "./code-panel";
+ import { HistoryPanel } from "./history-panel";
+ import { LogPanel } from "./log-panel";
+ import { ResourcePanel } from "./resource-panel";
+@@ -13,6 +14,7 @@ type Tab = { id: string; label: string; service?: ServiceView; external?: Extern
+ 
+ const LOGS_TAB = "logs";
+ const HISTORY_TAB = "history";
++const CODE_TAB = "code";
+ const RESOURCES_TAB = "resources";
+ 
+ export function PreviewPanel({ view }: { view: SessionView }) {
+@@ -21,6 +23,7 @@ export function PreviewPanel({ view }: { view: SessionView }) {
+       .filter((service) => service.preview !== "logs")
+       .map((service) => ({ id: service.name, label: `${service.preview === "browser" ? "화면" : "API"} (${service.name})`, service })),
+     ...(view.snapshot.externals ?? []).map((external) => ({ id: `external:${external.name}`, label: `사내 API (${external.name})`, external })),
++    { id: CODE_TAB, label: "코드" },
+     { id: HISTORY_TAB, label: "기록" },
+     { id: LOGS_TAB, label: "로그" },
+     { id: RESOURCES_TAB, label: "리소스" },
+@@ -48,7 +51,9 @@ export function PreviewPanel({ view }: { view: SessionView }) {
+       </div>
+ 
+       <div role="tabpanel" className="min-h-0 flex-1 overflow-hidden rounded-2xl border border-line bg-panel shadow-sm">
+-        {active.id === HISTORY_TAB ? (
++        {active.id === CODE_TAB ? (
++          <CodePanel view={view} />
++        ) : active.id === HISTORY_TAB ? (
+           <HistoryPanel view={view} />
+         ) : active.id === RESOURCES_TAB ? (
+           <ResourcePanel view={view} />
+diff --git a/apps/studio/lib/server/errors.ts b/apps/studio/lib/server/errors.ts
+index d0102403..cad39f74 100644
+--- a/apps/studio/lib/server/errors.ts
++++ b/apps/studio/lib/server/errors.ts
+@@ -1,4 +1,4 @@
+-import { CheckpointError } from '@b-studio/agent';
++import { CheckpointError, WorkspaceError } from '@b-studio/agent';
+ import { SecretError } from '@b-studio/sandbox';
+ import { SpecError } from '@b-studio/spec';
+ 
+@@ -15,8 +15,8 @@ export class StudioError extends Error {
+ 
+ export function errorResponse(error: unknown): Response {
+   if (error instanceof StudioError) return Response.json({ error: error.message }, { status: error.status });
+-  // 시크릿 오류 메시지에는 이름과 이유만 있고 값은 없다
+-  if (error instanceof SpecError || error instanceof CheckpointError || error instanceof SecretError) {
++  // 시크릿 오류 메시지에는 이름과 이유만 있고 값은 없다. 작업 공간 오류는 프로젝트 밖 경로나 비밀 파일을 요청한 경우다
++  if (error instanceof SpecError || error instanceof CheckpointError || error instanceof SecretError || error instanceof WorkspaceError) {
+     return Response.json({ error: error.message }, { status: 400 });
+   }
+   console.error('[b-studio]', error);
+diff --git a/apps/studio/lib/server/sessions.ts b/apps/studio/lib/server/sessions.ts
+index 4cd90de9..36341d18 100644
+--- a/apps/studio/lib/server/sessions.ts
++++ b/apps/studio/lib/server/sessions.ts
+@@ -25,6 +25,7 @@ import {
+   runClaudeCodeAgent,
+   ScriptedModelClient,
+   verifyChanges,
++  Workspace,
+   type AgentEvent,
+   type AgentResult,
+   type Checkpoint,
+@@ -40,6 +41,8 @@ import { describeSnapshotEvent, providerFromEnv, resolveSecrets, type Sandbox, t
+ import { loadProject, type LoadedProject } from '@b-studio/spec';
+ import { skipAlreadySeen } from '@/lib/logs';
+ import type {
++  CodeFile,
++  CodeTree,
+   ExportResult,
+   ProxyResponse,
+   RepositoryView,
+@@ -939,6 +942,44 @@ function gitAuthor(): GitAuthor | undefined {
+   return name && email ? { name, email } : undefined;
+ }
+ 
++const CODE_TREE_DEPTH = 16;
++const CODE_TREE_LIMIT = 500;
++
++/** 코드 화면의 파일 목록과 마지막 체크포인트 이후 바뀐 파일. 에이전트 작업 공간과 같은 규칙으로 생성물과 .env를 뺀다 */
++export async function listCodeFiles(id: string): Promise<CodeTree> {
++  const session = requireSession(id);
++  const entries = await new Workspace(session.project.root).list('.', CODE_TREE_DEPTH);
++  return {
++    files: entries.filter((entry) => !entry.endsWith('/')),
++    changes: (await session.checkpoints.pendingChanges()).filter((change) => !isDeniedPath(change.file)),
++    truncated: entries.length >= CODE_TREE_LIMIT,
++  };
++}
++
++/** 코드 화면에서 연 파일. 에이전트 도구 결과처럼 시크릿 값을 가려서 돌려준다 */
++export async function readCodeFile(id: string, file: string): Promise<CodeFile> {
++  const session = requireSession(id);
++  const change = (await session.checkpoints.pendingChanges()).find((candidate) => candidate.file === file)?.change;
++  if (change === 'deleted') {
++    if (isDeniedPath(file)) throw new StudioError(400, `${file}: 생성물이나 비밀 파일 경로는 볼 수 없습니다`);
++    return { path: file, change, patch: session.sandbox.redact(await session.checkpoints.pendingPatch(file)) };
++  }
++  const content = await new Workspace(session.project.root).read(file);
++  const binary = content.includes('\u0000');
++  return {
++    path: file,
++    content: binary ? undefined : session.sandbox.redact(content),
++    binary: binary || undefined,
++    change,
++    patch: change === 'modified' ? session.sandbox.redact(await session.checkpoints.pendingPatch(file)) : undefined,
++  };
++}
++
++/** 삭제된 파일은 작업 공간 검사를 거치지 않으므로 같은 규칙을 따로 적용한다 */
++function isDeniedPath(file: string): boolean {
++  return file.split('/').some((segment) => ['.git', 'node_modules', '.next', 'build', '.gradle', '.venv', '__pycache__'].includes(segment) || /^\.env(\..*)?$/.test(segment));
++}
++
+ export async function checkpointPatch(id: string, sha: string): Promise<string> {
+   const session = requireSession(id);
+   if (!session.snapshot.checkpoints.some((checkpoint) => checkpoint.sha === sha)) {
+diff --git a/apps/studio/lib/session-view.test.ts b/apps/studio/lib/session-view.test.ts
+index fe2c70dd..e2c94e7d 100644
+--- a/apps/studio/lib/session-view.test.ts
++++ b/apps/studio/lib/session-view.test.ts
+@@ -1,6 +1,6 @@
+ import type { VerificationReport } from '@b-studio/agent';
+ import { describe, expect, it } from 'vitest';
+-import { createView, LOG_LIMIT, reduceSession, type SessionView } from './session-view';
++import { createView, latestWrite, LOG_LIMIT, reduceSession, type SessionView } from './session-view';
+ import type { SessionSnapshot, StudioEvent } from './studio-events';
+ 
+ const snapshot: SessionSnapshot = {
+@@ -61,6 +61,19 @@ describe('reduceSession', () => {
+     });
+   });
+ 
++  it('코드 화면이 따라갈 수 있게 성공한 쓰기 도구의 경로와 횟수를 모은다', () => {
++    const view = fold([
++      { type: 'run_started', runId: 'r1', request: '메모' },
++      { type: 'agent', runId: 'r1', event: { type: 'tool_call', name: 'read_file', input: { path: 'api/Order.java' } } },
++      { type: 'agent', runId: 'r1', event: { type: 'tool_result', name: 'read_file', ok: true, content: '...' } },
++      { type: 'agent', runId: 'r1', event: { type: 'tool_call', name: 'write_file', input: { path: './api/V2.sql' } } },
++      { type: 'agent', runId: 'r1', event: { type: 'tool_result', name: 'write_file', ok: true, content: 'wrote' } },
++      { type: 'agent', runId: 'r1', event: { type: 'tool_call', name: 'edit_file', input: { path: 'web/page.tsx' } } },
++      { type: 'agent', runId: 'r1', event: { type: 'tool_result', name: 'edit_file', ok: false, content: '찾지 못했습니다' } },
++    ]);
++    expect(latestWrite(view.chat)).toEqual({ path: 'api/V2.sql', count: 1 });
++  });
++
+   it('실행 환경을 알리는 이벤트는 대화에 한 줄로 남긴다', () => {
+     const view = fold([
+       { type: 'run_started', runId: 'r1', request: '주문 수 API 추가' },
+diff --git a/apps/studio/lib/session-view.ts b/apps/studio/lib/session-view.ts
+index fe999f3c..c5d08fe4 100644
+--- a/apps/studio/lib/session-view.ts
++++ b/apps/studio/lib/session-view.ts
+@@ -12,6 +12,8 @@ export interface ToolCallView {
+   summary: string;
+   ok?: boolean;
+   output?: string;
++  /** 파일을 쓰거나 고친 도구의 대상 경로. 코드 화면이 에이전트가 방금 고친 파일을 따라갈 때 쓴다 */
++  path?: string;
+   /** 결과가 오기 전에 요청이 끝났다 */
+   interrupted?: boolean;
+ }
+@@ -274,7 +276,7 @@ function applyAgentEvent(chat: ChatItem[], runId: string, event: AgentEvent): Ch
+       return [...chat, { kind: 'reply', runId, text: event.text }];
+ 
+     case 'tool_call': {
+-      const call: ToolCallView = { name: event.name, summary: describeToolCall(event.name, event.input) };
++      const call: ToolCallView = { name: event.name, summary: describeToolCall(event.name, event.input), path: writtenPath(event.name, event.input) };
+       const last = chat.at(-1);
+       // 연속된 도구 호출은 한 묶음으로 보여준다
+       if (last?.kind === 'tools' && last.runId === runId) {
+@@ -307,6 +309,28 @@ function applyAgentEvent(chat: ChatItem[], runId: string, event: AgentEvent): Ch
+   }
+ }
+ 
++function writtenPath(name: string, input: unknown): string | undefined {
++  if (name !== 'write_file' && name !== 'edit_file') return undefined;
++  const value = (typeof input === 'object' && input !== null ? (input as Record<string, unknown>).path : undefined);
++  return typeof value === 'string' ? value.replace(/^\.\//, '') : undefined;
++}
++
++/** 에이전트가 성공적으로 쓰거나 고친 파일 중 가장 최근 것과, 지금까지 성공한 쓰기 수. 코드 화면을 다시 불러오는 기준이다 */
++export function latestWrite(chat: readonly ChatItem[]): { path?: string; count: number } {
++  let count = 0;
++  let latest: string | undefined;
++  for (const item of chat) {
++    if (item.kind !== 'tools') continue;
++    for (const call of item.calls) {
++      if (call.path && call.ok === true) {
++        count += 1;
++        latest = call.path;
++      }
++    }
++  }
++  return { path: latest, count };
++}
++
+ export function describeToolCall(name: string, input: unknown): string {
+   const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
+   const text = (value: unknown) => (typeof value === 'string' ? value : '');
+diff --git a/apps/studio/lib/studio-events.ts b/apps/studio/lib/studio-events.ts
+index 1cb8639a..3caac408 100644
+--- a/apps/studio/lib/studio-events.ts
++++ b/apps/studio/lib/studio-events.ts
+@@ -77,6 +77,26 @@ export interface RepositoryView {
+   canCreatePullRequest: boolean;
+ }
+ 
++/** 코드 화면의 파일 목록. 생성물과 .env는 에이전트 작업 공간과 같은 규칙으로 뺀다 */
++export interface CodeTree {
++  files: string[];
++  /** 마지막 체크포인트 이후 바뀐 파일. 삭제한 파일은 files에 없다 */
++  changes: Array<{ file: string; change: 'added' | 'modified' | 'deleted' }>;
++  /** 파일이 많아 목록을 자른 경우 */
++  truncated: boolean;
++}
++
++/** 코드 화면에서 연 파일. 내용과 diff의 시크릿 값은 가려서 보낸다 */
++export interface CodeFile {
++  path: string;
++  /** 삭제한 파일이거나 바이너리면 없다 */
++  content?: string;
++  binary?: boolean;
++  change?: 'added' | 'modified' | 'deleted';
++  /** 마지막 체크포인트 대비 변경 내용 (수정·삭제한 파일) */
++  patch?: string;
++}
++
+ export interface ProjectSummary {
+   id: string;
+   name: string;
+diff --git a/docs/decisions.md b/docs/decisions.md
+index cf3c3178..7cc1eecd 100644
+--- a/docs/decisions.md
++++ b/docs/decisions.md
+@@ -35,6 +35,7 @@
+ - [ADR-031 화면 디자인: 조작 계층만 유리로 띄우고 읽는 영역은 불투명하게 둔다](#adr-031-화면-디자인-조작-계층만-유리로-띄우고-읽는-영역은-불투명하게-둔다)
+ - [ADR-032 모노레포 하위 폴더: 저장소 전체를 복제하고 경로는 프로젝트 기준으로 바꾼다](#adr-032-모노레포-하위-폴더-저장소-전체를-복제하고-경로는-프로젝트-기준으로-바꾼다)
+ - [ADR-033 원격 미리보기: 호스트 이름으로 나누는 게이트웨이가 경로를 그대로 넘긴다](#adr-033-원격-미리보기-호스트-이름으로-나누는-게이트웨이가-경로를-그대로-넘긴다)
++- [ADR-034 실시간 코드 보기: 에이전트 이벤트로 다시 불러오고, 읽기는 작업 공간 규칙을 따른다](#adr-034-실시간-코드-보기-에이전트-이벤트로-다시-불러오고-읽기는-작업-공간-규칙을-따른다)
+ 
+ ---
+ 
+@@ -1098,6 +1099,45 @@ Playwright(Chromium)로 데모 세션 화면을 열고 미디어 설정을 바
+ 
+ ---
+ 
++## ADR-034 실시간 코드 보기: 에이전트 이벤트로 다시 불러오고, 읽기는 작업 공간 규칙을 따른다
++
++### 맥락
++- 미리보기와 대화만으로는 요청이 끝나기 전까지 에이전트가 어떤 코드를 쓰는지 볼 수 없었습니다. 기록 탭은 체크포인트 단위의 diff만 보여 줍니다.
++- 에이전트의 파일 쓰기는 API 모드와 로컬 Claude Agent 모드 모두 같은 도구(`write_file`, `edit_file`)를 거치고, 도구 호출과 결과가 이미 이벤트 스트림으로 화면에 옵니다.
++- 프로젝트 파일에는 생성물과 `.env`가 섞여 있고, 시크릿 값이 파일에 들어갈 수도 있습니다.
++
++### 결정
++- **코드 탭**: 파일 목록, 줄 번호가 붙은 파일 내용, 마지막 체크포인트 이후 추가·수정·삭제한 파일과 파일별 diff를 보여 줍니다.
++- **다시 불러오는 시점은 기존 이벤트에서 계산합니다.** 새 이벤트를 만들지 않습니다. 시점은 다음과 같습니다.
++  - 성공한 `write_file`·`edit_file` 도구 결과
++  - 요청 완료
++  - 최신 체크포인트가 바뀔 때
++  - 세션 상태가 바뀔 때
++- **따라가기(기본 켬)**: 에이전트가 가장 최근에 성공적으로 쓴 파일을 엽니다. 사용자가 파일을 직접 고르면 따라가기를 끕니다.
++- **읽기는 에이전트 작업 공간(`Workspace`)으로 합니다.** 에이전트와 같은 규칙이 적용됩니다.
++  - 프로젝트 밖 경로, 심볼릭 링크 탈출, 생성물, `.env`를 막습니다. 규칙을 어긴 요청은 400으로 답합니다.
++  - 256KB가 넘는 파일은 열지 않습니다.
++  - 내용과 diff의 시크릿 값은 에이전트 도구 결과처럼 가립니다.
++- **바뀐 파일과 diff는 체크포인트 저장소(`git status`, `git diff`)에서 가져옵니다.** 그래서 모노레포 하위 폴더에서도 프로젝트 기준 경로로 보입니다.
++
++### 검증 결과
++데모 모드 세션에서 Playwright(Chromium)로 코드 탭을 연 채 첫 요청을 보냈습니다.
++
++| 시점 | 결과 |
++|---|---|
++| 요청 전 | 모든 파일 39개, 바뀐 파일 0개 |
++| 요청을 보내고 1.8초 뒤 (게이트 확인 중) | 바뀐 파일 5개(모두 추가). 따라가기가 에이전트가 방금 쓴 `web/app/orders/page.tsx`를 열어 새 내용을 줄 번호와 함께 보여 주고 "방금 에이전트가 고침"을 표시 |
++| 요청 완료 (약 26초) | 체크포인트로 저장돼 바뀐 파일 0개, 모든 파일 44개 |
++| 두 번째 요청을 보내고 1.8초 뒤 | 바뀐 파일 4개: 기존 파일 3개는 "수정", 새 마이그레이션은 "추가". `OrderController.java`를 골라 "체크포인트 이후 변경"을 누르면 `record OrderResponse` 줄의 diff가 보임. 12.3초 뒤 완료되자 바뀐 파일 0개 |
++| 콘솔 | 오류 없음 |
++
++### 감수한 트레이드오프
++- 파일 시스템을 감시하지 않습니다. 서비스 안에서 명령이 만든 파일(포매터, 코드 생성기)은 다음에 다시 불러올 때 보입니다.
++- 읽기 전용입니다. 사람이 직접 고치는 편집기는 게이트·체크포인트·에이전트와의 충돌 규칙을 따로 정해야 해서 넣지 않았습니다.
++- 목록은 파일 500개까지 보여 줍니다.
++
++---
++
+ ## 출처
+ 
+ - 토스 테크, [AI가 만든 코드가 어드민이 되기까지](https://toss.tech/article/52885)
+diff --git a/packages/agent/src/checkpoints.test.ts b/packages/agent/src/checkpoints.test.ts
+index 612c41a2..8f98289c 100644
+--- a/packages/agent/src/checkpoints.test.ts
++++ b/packages/agent/src/checkpoints.test.ts
+@@ -96,6 +96,27 @@ describe('CheckpointStore', () => {
+     expect(await store.pendingFiles()).toEqual([]);
+   });
+ 
++  it('마지막 체크포인트 이후 추가·수정·삭제한 파일과 파일 하나의 변경 내용을 돌려준다', async () => {
++    const store = new CheckpointStore(root);
++    await write('api/src/Gone.java', 'class Gone {}\n');
++    await store.init();
++
++    await write('api/src/Order.java', 'class Order { String memo; }\n');
++    await write('api/src/Memo.java', 'class Memo {}\n');
++    await rm(path.join(root, 'api/src/Gone.java'));
++
++    expect(await store.pendingChanges()).toEqual([
++      { file: 'api/src/Gone.java', change: 'deleted' },
++      { file: 'api/src/Memo.java', change: 'added' },
++      { file: 'api/src/Order.java', change: 'modified' },
++    ]);
++    const patch = await store.pendingPatch('api/src/Order.java');
++    expect(patch).toContain('-class Order {}');
++    expect(patch).toContain('+class Order { String memo; }');
++    // 아직 기록에 없는 새 파일은 diff가 없다
++    expect(await store.pendingPatch('api/src/Memo.java')).toBe('');
++  });
++
+   it('이전 체크포인트로 복원하면 그 사이에 바뀐 파일 목록을 돌려준다', async () => {
+     const store = new CheckpointStore(root);
+     const first = await store.init();
+@@ -400,6 +421,11 @@ describe('CheckpointStore 원격 저장소 연동', () => {
+     await writeFile(path.join(projectRoot, 'src/Order.java'), 'class Order { String memo; }\n');
+     await writeFile(path.join(projectRoot, 'src/Memo.java'), 'class Memo {}\n');
+     expect(await store.pendingFiles()).toEqual(['src/Memo.java', 'src/Order.java']);
++    expect(await store.pendingChanges()).toEqual([
++      { file: 'src/Memo.java', change: 'added' },
++      { file: 'src/Order.java', change: 'modified' },
++    ]);
++    expect(await store.pendingPatch('src/Order.java')).toContain('+++ b/src/Order.java');
+     const checkpoint = (await store.commit('요청: 메모'))!;
+     expect(checkpoint.files).toEqual(['src/Memo.java', 'src/Order.java']);
+     expect(await store.patch(checkpoint.sha)).toContain('+++ b/src/Order.java');
+diff --git a/packages/agent/src/checkpoints.ts b/packages/agent/src/checkpoints.ts
+index dabe8187..57ff66c0 100644
+--- a/packages/agent/src/checkpoints.ts
++++ b/packages/agent/src/checkpoints.ts
+@@ -62,6 +62,12 @@ export interface PushResult {
+   forced: boolean;
+ }
+ 
++/** 마지막 체크포인트 이후 바뀐 파일 (프로젝트 기준 경로) */
++export interface PendingChange {
++  file: string;
++  change: 'added' | 'modified' | 'deleted';
++}
++
+ /** 원격 세션 브랜치에만 있던 커밋 (리뷰어가 올린 커밋 등) */
+ export interface RemoteCommit {
+   sha: string;
+@@ -242,6 +248,38 @@ export class CheckpointStore {
+     return (await this.#fromRoot([...new Set(files)])).sort();
+   }
+ 
++  /** 마지막 체크포인트 이후 바뀐 파일과 바뀐 종류. 코드 화면이 추가·수정·삭제를 구분해 보여 줄 때 쓴다 */
++  async pendingChanges(): Promise<PendingChange[]> {
++    const subdir = await this.#subdir();
++    const entries = (await this.#git(['status', '--porcelain=v1', '-z', '--untracked-files=all', ...(await this.#scope())])).split('\0').filter(Boolean);
++    const changes = new Map<string, PendingChange['change']>();
++    for (let i = 0; i < entries.length; i++) {
++      const entry = entries[i]!;
++      const code = entry.slice(0, 2);
++      const file = entry.slice(3);
++      if (code[0] === 'R' || code[0] === 'C') {
++        // 이름 변경은 새 경로가 추가, 원래 경로가 삭제다
++        const original = entries[++i];
++        if (original) changes.set(original, 'deleted');
++        changes.set(file, 'added');
++        continue;
++      }
++      changes.set(file, code === '??' || code.includes('A') ? 'added' : code.includes('D') ? 'deleted' : 'modified');
++    }
++    // 저장소 루트 기준 경로를 프로젝트 기준으로 바꾸고, 프로젝트 밖 경로는 뺀다
++    return [...changes.entries()]
++      .filter(([file]) => !subdir || file.startsWith(`${subdir}/`))
++      .map(([file, change]) => ({ file: subdir ? file.slice(subdir.length + 1) : file, change }))
++      .sort((a, b) => a.file.localeCompare(b.file));
++  }
++
++  /** 파일 하나가 마지막 체크포인트 이후 어떻게 바뀌었는지. 아직 기록에 없는 새 파일은 빈 문자열이다 */
++  async pendingPatch(file: string): Promise<string> {
++    const subdir = await this.#subdir();
++    const target = subdir ? `${subdir}/${file}` : file;
++    return capText(await this.#git(['diff', '--no-color', ...(await this.#relative()), 'HEAD', '--', target]), MAX_PATCH_CHARS);
++  }
++
+   /**
+    * 바뀐 파일이 있으면 체크포인트로 남긴다. 본문에는 검증 결과처럼 PR에서 다시 쓸 기록을 넣는다.
+    * allowEmpty는 파일은 그대로지만 데이터베이스만 바뀐 요청을 체크포인트로 남길 때 쓴다.
+diff --git a/packages/agent/src/index.ts b/packages/agent/src/index.ts
+index 8e2b7f2b..cbcbf94d 100644
+--- a/packages/agent/src/index.ts
++++ b/packages/agent/src/index.ts
+@@ -30,6 +30,7 @@ export {
+   RemoteConflictError,
+   type Checkpoint,
+   type GitAuthor,
++  type PendingChange,
+   type PushResult,
+   type RemoteCommit,
+   type RemoteSyncResult,

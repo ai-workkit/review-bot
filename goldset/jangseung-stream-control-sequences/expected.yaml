@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: stream-text-not-sanitized
+    path: apps/cli/src/desk/client.ts
+    start_line: 474
+    end_line: 474
+    category: security
+    note: '서버가 준 JSON의 글을 그대로 터미널 화면에 넘긴다. AI가 만든 글에 든 OSC 52나 화면 지우기 같은 제어 순서가 보는 사람의 터미널로 나간다. 고친 커밋 c03366ca6.'

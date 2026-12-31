@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: patch-cut-before-redact
+    path: packages/agent/src/checkpoints.ts
+    start_line: 280
+    end_line: 280
+    category: security
+    note: 'diff를 상한에서 자른 결과를 돌려주고 가림은 부르는 쪽이 나중에 한다. 경계에 걸친 시크릿은 앞부분만 남아 가림에 맞지 않는다. 고친 커밋 42847d096.'

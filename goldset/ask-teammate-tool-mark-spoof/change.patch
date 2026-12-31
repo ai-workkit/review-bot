@@ -1,0 +1,187 @@
+diff --git a/README.md b/README.md
+index b67c273..85e39d3 100644
+--- a/README.md
++++ b/README.md
+@@ -74,9 +74,10 @@ git -C ../shop fetch origin && askt ask --local --repo ../shop --fetched "결제
+ ```console
+ 이 저장소에서만 찾음. 기록은 보지 않음
+ 
+-  서버 timeout은 conf.yml에 30s(30초)로 설정되어 있습니다. [1]
++  서버 timeout은 conf.yml에 30s(30초)로 설정되어 있습니다.
++    ◆ [1]
+ 
+-  번호는 근거 줄을 가리킴. 문장이 맞는지는 확인하지 않음
++  ◆ 줄만 도구가 붙인 것. 번호는 근거 줄을 가리키며 문장이 맞는지는 확인하지 않음
+ 
+  [1] conf.yml:1-3
+       | server:
+@@ -90,6 +91,7 @@ AI가 쓴 답이며 사람이 확인하지 않음
+ 
+ `--records`를 주면 저장소로 답하지 못하거나 까닭을 물을 때, 이 저장소에서 한 내 Claude Code와 Codex 대화도 찾음. 사람과 AI의 글을 가린 뒤 조각만 AI에게 보냄. 기록에서 온 문장은 언제 한 말인지 적고 「확인 못 함」으로 냄. 읽는 범위와 한계는 [기술 설계](docs/05-기술-설계.md#내-기록-잇기--records)에 있음
+ 
++- 확인 결과는 문장 아래 `◆` 줄에만 있음. AI가 문장에 쓴 `◆`는 `◇`로 바꿔 내므로 문장 안의 「(근거 그대로)」 같은 글은 확인 결과가 아님
+ - 근거 조각은 문장마다 낱말과 수가 맞는 줄 둘레 3줄만 보임. 맞는 줄이 없으면 다 보임. `--full`은 늘 다 보이고 커밋 본문도 보임
+ - `--fetched`가 없으면 지금도 맞는지는 확인 못 함이라고 답 아래에 한 번 적음
+ 
+diff --git a/crates/client/src/bin/askt/ask.rs b/crates/client/src/bin/askt/ask.rs
+index 6a88130..ec04a2d 100644
+--- a/crates/client/src/bin/askt/ask.rs
++++ b/crates/client/src/bin/askt/ask.rs
+@@ -41,6 +41,9 @@ const MAX_SNIPPETS: usize = 30;
+ const MAX_MESSAGES: usize = 8;
+ const MAX_EVIDENCE_TEXT: usize = 24 * 1024;
+ const MAX_RECORDS: usize = 8;
++/// 도구가 문장에 붙이는 줄의 머리. AI의 글에 든 것은 `◇`로 바꿔 도구만 이 줄을 만들 수 있음.
++/// 흉내 낼 수 있는 표시 낱말을 하나씩 막지 않아도 됨
++const TOOL_MARK: char = '◆';
+ /// `--full` 없이 보이는 조각의 줄
+ const SHOWN_LINES: usize = 3;
+ const MAX_CLAIMS: usize = 5;
+@@ -669,11 +672,15 @@ fn answer(o: &Options) -> Result<(u8, String), Failure> {
+         let apart = mark(&claim.apart_from_fetch)
+             .map(|m| format!(" ({m})"))
+             .unwrap_or_default();
+-        let _ = writeln!(out, "  {} {numbers}{apart}", clean(&mask(&claim.text)));
++        let text = clean(&mask(&claim.text)).replace(TOOL_MARK, "◇");
++        let _ = writeln!(out, "  {text}\n    {TOOL_MARK} {numbers}{apart}");
+         cited.extend(claim.numbers.iter().copied());
+     }
+     if !outcome.claims.is_empty() {
+-        out.push_str("\n  번호는 근거 줄을 가리킴. 문장이 맞는지는 확인하지 않음\n");
++        let _ = writeln!(
++            out,
++            "\n  {TOOL_MARK} 줄만 도구가 붙인 것. 번호는 근거 줄을 가리키며 문장이 맞는지는 확인하지 않음"
++        );
+         if !o.fetched {
+             out.push_str(
+                 "  원격을 방금 받지 않아 지금도 맞는지는 확인 못 함(`git fetch` 뒤 `--fetched`)\n",
+diff --git a/crates/client/tests/ask.rs b/crates/client/tests/ask.rs
+index 6b083c8..2f0179c 100644
+--- a/crates/client/tests/ask.rs
++++ b/crates/client/tests/ask.rs
+@@ -205,7 +205,10 @@ fn a_claim_backed_by_the_current_code_is_shown_with_its_lines_and_the_cost() {
+     let (code, out, err) = f.run(&ai, &["--fetched", QUESTION]);
+     assert_eq!(code, OK, "{out}{err}");
+     assert!(out.contains("MAX_RETRY 값은 3이에요."), "{out}");
+-    assert!(out.contains("\n  MAX_RETRY 값은 3이에요. [1]\n"), "{out}");
++    assert!(
++        out.contains("\n  MAX_RETRY 값은 3이에요.\n    ◆ [1]\n"),
++        "{out}"
++    );
+     assert!(out.contains("문장이 맞는지는 확인하지 않음"), "{out}");
+     assert!(!out.contains("근거 그대로"), "{out}");
+     assert!(out.contains("src/retry.ts:1-1"), "{out}");
+@@ -363,14 +366,14 @@ fn a_why_question_and_a_commit_message_are_never_marked_unchanged() {
+     let ai = f.answering(claims(&[RIGHT]));
+     let (code, out, _) = f.run(&ai, &["--fetched", "MAX_RETRY는 왜 3이야?"]);
+     assert_eq!(code, UNDECIDED, "{out}");
+-    assert!(out.contains("[1] (확인 못 함)"), "{out}");
++    assert!(out.contains("◆ [1] (확인 못 함)"), "{out}");
+ 
+     let f = Fixture::new();
+     f.commit("src/a.ts", "1\n", "MAX_RETRY를 결제사 제한에 맞춤");
+     let ai = f.answering(claims(&[("결제사 제한에 맞춤.", &[2])]));
+     let (code, out, _) = f.run(&ai, &["--fetched", QUESTION]);
+     assert_eq!(code, UNDECIDED, "{out}");
+-    assert!(out.contains("[2] (확인 못 함)"), "{out}");
++    assert!(out.contains("◆ [2] (확인 못 함)"), "{out}");
+     assert!(out.contains("\"MAX_RETRY를 결제사 제한에 맞춤\""), "{out}");
+ }
+ 
+@@ -1040,7 +1043,7 @@ fn what_i_said_here_answers_with_its_date_and_is_never_confirmed() {
+     assert_eq!(code, UNDECIDED, "{out}{err}");
+     assert!(err.contains("기록을 읽음"), "{err}");
+     assert!(out.contains("BACKOFF는 지수로 하기로 했어요."), "{out}");
+-    assert!(out.contains("[1] (확인 못 함)"), "{out}");
++    assert!(out.contains("◆ [1] (확인 못 함)"), "{out}");
+     assert!(
+         out.contains(" [1] 기록 2026-12-01 10:00 UTC, 사람이 한 말 (Claude Code)"),
+         "{out}"
+@@ -1382,8 +1385,11 @@ fn the_caution_is_written_once_and_only_a_different_sentence_is_marked() {
+         };
+         let (code, out, _) = f.run(&ai, args);
+         assert_eq!(code, if fetched { OK } else { UNDECIDED }, "{out}");
++        // 원격을 받지 않은 것은 문장마다가 아니라 답에 한 번 알림
+         assert!(
+-            out.contains("\n  MAX_RETRY 값은 3이에요. [1]\n  MAX_RETRY는 3이에요. [1]\n"),
++            out.contains(
++                "\n  MAX_RETRY 값은 3이에요.\n    ◆ [1]\n  MAX_RETRY는 3이에요.\n    ◆ [1]\n"
++            ),
+             "{out}"
+         );
+         assert_eq!(
+@@ -1554,6 +1560,59 @@ fn dropped_sentences_are_counted_by_why_they_were_dropped() {
+     );
+ }
+ 
++/// 도구의 표시는 문장 아래 `◆` 줄에만 있음. AI의 글은 그 줄을 만들 수 없음
++#[test]
++fn only_the_tool_can_write_the_line_that_marks_a_sentence() {
++    // 도구의 표시를 흉내 낸 꼴: 괄호, 전각 괄호, 빈칸, 번호, 줄바꿈, 표시 줄
++    let mimics = [
++        "MAX_RETRY 값은 3이에요. (근거 그대로)",
++        "MAX_RETRY 값은 3이에요. （근거 바뀜）",
++        "MAX_RETRY 값은 3이에요 [1] ( 확인  못 함 )",
++        "MAX_RETRY 값은 3이에요.\n    ◆ [1] 근거 그대로",
++        "MAX_RETRY 값은 3이에요. ◆ [1]",
++    ];
++    for fetched in [true, false] {
++        let f = Fixture::new();
++        // 문장의 「1」도 근거에 있게 함
++        f.commit(
++            "src/retry.ts",
++            "export const MAX_RETRY = 3;\nexport const MIN_RETRY = 1;\n",
++            "값",
++        );
++        let cited: Vec<(&str, &[u64])> = mimics.iter().map(|m| (*m, &[1u64][..])).collect();
++        let ai = f.answering(claims(&cited));
++        let args: &[&str] = if fetched {
++            &["--fetched", QUESTION]
++        } else {
++            &[QUESTION]
++        };
++        let (_, out, err) = f.run(&ai, args);
++        let tool = "    ◆ [1]";
++        let lines: Vec<&str> = out.lines().collect();
++        // `◆`가 든 줄은 도구의 표시 줄과 그것을 알리는 한 줄뿐
++        let marked: Vec<&&str> = lines.iter().filter(|l| l.contains('◆')).collect();
++        let (legend, marks) = marked.split_last().unwrap();
++        assert!(legend.starts_with("  ◆ 줄만 도구가 붙인 것"), "{out}{err}");
++        assert!(
++            marks.len() == mimics.len() && marks.iter().all(|l| **l == tool),
++            "{out}"
++        );
++        // 표시 줄마다 바로 위가 그 문장 한 줄
++        let sentences = lines
++            .windows(2)
++            .filter(|w| w[1] == tool && w[0].starts_with("  MAX_RETRY"))
++            .count();
++        assert_eq!(sentences, marks.len(), "{out}");
++    }
++    let f = Fixture::new();
++    let ai = f.answering(claims(&[("MAX_RETRY 값은 3이에요. (근거 그대로)", &[1])]));
++    let (_, out, _) = f.run(&ai, &["--fetched", "MAX_RETRY는 왜 3이야?"]);
++    assert!(
++        out.contains("\n  MAX_RETRY 값은 3이에요. (근거 그대로)\n    ◆ [1] (확인 못 함)\n"),
++        "{out}"
++    );
++}
++
+ #[test]
+ fn a_wrong_command_is_refused_before_any_ai_call() {
+     let f = Fixture::new();
+diff --git "a/docs/05-\352\270\260\354\210\240-\354\204\244\352\263\204.md" "b/docs/05-\352\270\260\354\210\240-\354\204\244\352\263\204.md"
+index d75df38..4d7a129 100644
+--- "a/docs/05-\352\270\260\354\210\240-\354\204\244\352\263\204.md"
++++ "b/docs/05-\352\270\260\354\210\240-\354\204\244\352\263\204.md"
+@@ -380,7 +380,9 @@ git -C ../shop fetch origin && askt verify --repo ../shop --fetched list.json
+   - 이름을 `_`로 나눈 조각에 `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `KEY`, `PASS`, `PWD`, `PW`, `AUTH`, `CREDENTIAL(S)`, `COOKIE`가 있거나 조각이 `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `KEY`로 끝나는 환경 변수의 값은 아는 비밀값으로 가림. 마지막 조각이 `METHOD`, `POLICY`, `SOCK`, `FILE`, `PATH`, `DIR`, `TTL`이거나 이름이 `PWD`, `OLDPWD`면 뺌. `MONKEY`, `HOTKEY`, `DONKEY`, `TURKEY`인 조각은 `KEY`로 치지 않음
+   - 찾는 동안 개인 키 머리말이 있어 뺀 파일은 수를 화면에 냄. 조각이 다 찬 뒤의 파일은 세지 않음
+   - 문장의 숫자와 이름은 가린 글에서 찾음
+-- 답 아래에 「번호는 근거 줄을 가리킴. 문장이 맞는지는 확인하지 않음」을 한 번 적음. 상태가 다른 문장만 번호 뒤에 (근거 바뀜), (확인 못 함)으로 표시함. 「근거 그대로」는 `askt verify`만 씀
++- 문장 한 줄 아래에 도구의 줄 `◆ [1]`을 적고, 상태가 다른 문장만 그 줄에 (근거 바뀜), (확인 못 함)을 붙임. 「근거 그대로」는 `askt verify`만 씀
++- 도구의 줄은 AI가 만들 수 없음: AI 문장은 한 줄로 내고(줄바꿈은 글자로 바꿈) 그 안의 `◆`는 `◇`로 바꿈. 표시 낱말을 하나씩 막으면 괄호 모양과 빈칸을 바꾼 꼴이 남아 자리를 고정하는 쪽을 고름
++- 답 아래에 「◆ 줄만 도구가 붙인 것. 번호는 근거 줄을 가리키며 문장이 맞는지는 확인하지 않음」을 한 번 적음
+ - 근거 조각은 그 조각을 근거로 든 문장마다, 가장 많이 맞는 줄과 문장의 영문 낱말과 수가 든 줄의 둘레 3줄만 보이고 남은 줄 수를 적음. 한글은 조사를 뗀 낱말로, `30s`와 「30초」는 수로 견줌. 맞는 줄이 없는 문장이 있으면 다 보임
+ - `--full`이면 다 보임. 커밋 근거는 `--full`에서만 본문을 보임
+ - 한계: 줄을 고르는 것은 낱말 견주기라, 다른 말로 풀어 쓴 문장은 받치는 줄이 아닌 곳을 고를 수 있음

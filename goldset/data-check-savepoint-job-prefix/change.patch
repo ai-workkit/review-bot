@@ -1,0 +1,327 @@
+diff --git a/README.md b/README.md
+index a73a68a..7c4990d 100644
+--- a/README.md
++++ b/README.md
+@@ -39,6 +39,8 @@ data-check rewind \
+ 
+ - `offsets.json`은 savepoint에 적힌 위치: `{"orders": {"0": 1200, "1": 1187}}`. Flink의 [State Processor API](https://nightlies.apache.org/flink/flink-docs-stable/docs/libs/state_processor_api/)로 뽑음
+ - `--savepoint-time`은 savepoint를 시작한 시각. 작업을 상태 없이 새로 시작하면 체크포인트 번호가 1부터 다시 시작돼 번호만으로는 앞뒤를 틀릴 수 있음. 표에 savepoint 번호로 쓴 커밋이 없으면 꼭 필요함
++- 상태 없이 새로 시작한 다른 작업도 같은 번호를 커밋할 수 있어, savepoint 번호의 커밋은 savepoint를 만든 작업이 썼는지 확인함. job id는 Flink의 폴더 이름(`savepoint-<job id 앞 6자리>-…`, 남겨 둔 checkpoint는 `<job id>/chk-N`)과 savepoint가 품은 같은 번호의 manifest에서 읽음. 폴더 이름을 바꿨거나 `--checkpoint-id`만 주면 `--job-id`가 필요하고, 모르면 판정 불가
++- job id를 고정한 배포는 작업이 달라도 job id가 같아 이 확인으로 가르지 못함
+ - 앞 번호의 커밋은 savepoint 시작보다 늦게 표에 들어갈 수 있음. savepoint가 그 번호의 manifest를 커밋 대기로 품었으면 되감기 전의 데이터로 봄. 품지 않았으면 가릴 근거가 없어 판정 불가(savepoint를 시작할 때 커밋이 이미 진행 중이었던 경우, `--checkpoint-id`만 준 경우)
+ - 인증이 필요한 Kafka는 librdkafka 설정을 JSON 파일에 적어 `--kafka-config`로 줌
+ - Kafka를 확인하지 않으려면 `--skip-kafka`를 적음. 확인하지 않았다는 사실이 결과에 남음
+@@ -48,7 +50,7 @@ data-check rewind \
+ |---|---|
+ | 그대로 되돌려도 됨 | 이 작업이 savepoint보다 뒤에 쓴 커밋이 없고, 다른 작업이 뒤에 쓴 커밋도 없거나 무관하다고 확인함 |
+ | 표부터 되돌려야 함 | 뒤에 쓴 커밋이 있음. 되돌릴 스냅샷 번호와 순서를 알려 줌 |
+-| 판정 불가 | 번호와 시각이 어긋나거나, 표에 savepoint 번호로 쓴 커밋이 없는데 savepoint 파일을 주지 않았거나, savepoint 뒤에 다른 작업이 쓴 커밋이 남음. 무관한 작업이면 `--independent-writers`를 줌 |
++| 판정 불가 | 번호와 시각이 어긋나거나, savepoint 번호의 커밋을 쓴 작업이 savepoint를 만든 작업인지 확인하지 못하거나, 표에 savepoint 번호로 쓴 커밋이 없는데 savepoint 파일을 주지 않았거나, savepoint 뒤에 다른 작업이 쓴 커밋이 남음. 무관한 작업이면 `--independent-writers`를 줌 |
+ | 되돌리면 안 됨 | 되돌릴 스냅샷이 없거나, 다른 작업이 쓴 커밋이 함께 사라지거나, Kafka 데이터가 이미 지워지거나, savepoint가 품은 커밋 대기 파일이 이미 지워짐 |
+ 
+ ### 표를 그대로 두고 되돌리면 생기는 일
+diff --git a/src/data_check/cli.py b/src/data_check/cli.py
+index 697f039..2c0a9a1 100644
+--- a/src/data_check/cli.py
++++ b/src/data_check/cli.py
+@@ -19,7 +19,13 @@ from data_check import compare as comparing
+ from data_check import rewind as rewinding
+ from data_check import stall as stalling
+ from data_check.errors import Undecidable
+-from data_check.flink import manifest_writer, read_checkpoint_id, read_job, read_waiting_manifests
++from data_check.flink import (
++    manifest_writer,
++    read_checkpoint_id,
++    read_job,
++    read_waiting_manifests,
++    savepoint_job_id,
++)
+ from data_check.kafka import check_offsets, input_after, input_between, read_offsets
+ from data_check.report import to_markdown
+ from data_check.sources import load_iceberg
+@@ -56,6 +62,13 @@ def _tolerance(text: str) -> tuple[str, float]:
+     return column, number
+ 
+ 
++def _job_id(text: str) -> str:
++    # 짧게 받으면 다른 작업의 id도 앞부분이 맞을 수 있음
++    if not re.fullmatch(r"[0-9a-fA-F]{32}", text):
++        raise argparse.ArgumentTypeError("job id는 32자리 16진수")
++    return text.lower()
++
++
+ def _time(text: str) -> datetime:
+     try:
+         value = datetime.fromisoformat(text)
+@@ -98,6 +111,9 @@ def build_parser() -> argparse.ArgumentParser:
+     rewind.add_argument("--table", required=True, help="카탈로그.네임스페이스.표")
+     rewind.add_argument("--branch", default="main")
+     rewind.add_argument("--operator-id", help="표에 쓰는 Flink 작업이 여럿일 때 고를 operator id")
++    rewind.add_argument(
++        "--job-id", type=_job_id, help="savepoint를 만든 작업의 job id. savepoint 폴더 이름으로 모를 때 줌"
++    )
+     point = rewind.add_mutually_exclusive_group(required=True)
+     point.add_argument("--savepoint", help="savepoint 폴더나 _metadata 파일")
+     point.add_argument("--checkpoint-id", type=_positive, help="savepoint의 checkpoint 번호")
+@@ -172,7 +188,10 @@ def _run(arguments: argparse.Namespace) -> dict[str, Any]:
+     opened = load_iceberg(arguments.table)
+     waiting: dict[int, bool] | None = None
+     carried: set[tuple[str, str, int]] = set()
++    jobs = [arguments.job_id] if arguments.job_id else []
+     if arguments.savepoint:
++        if named := savepoint_job_id(arguments.savepoint):
++            jobs.append(named)
+         checkpoint_id = read_checkpoint_id(arguments.savepoint)
+         places = [opened.metadata.location]
+         for name in ("write.metadata.path", "flink.manifests.location"):
+@@ -200,6 +219,7 @@ def _run(arguments: argparse.Namespace) -> dict[str, Any]:
+         independent_writers=arguments.independent_writers,
+         waiting=waiting,
+         carried=carried,
++        savepoint_jobs=jobs,
+         kafka_problems=problems,
+     )
+ 
+diff --git a/src/data_check/flink.py b/src/data_check/flink.py
+index e7a2e89..3cc5b26 100644
+--- a/src/data_check/flink.py
++++ b/src/data_check/flink.py
+@@ -49,6 +49,19 @@ def read_waiting_manifests(path: str, folders: Iterable[str]) -> dict[str, int]:
+     return found
+ 
+ 
++def savepoint_job_id(path: str) -> str | None:
++    """폴더 이름에서 savepoint를 만든 작업의 job id(또는 앞 6자리)를 읽음. 이름을 바꿨으면 None.
++
++    Flink의 savepoint 폴더는 `savepoint-<job id 앞 6자리>-<임의값>`, 남겨 둔 checkpoint는 `<job id>/chk-N`.
++    """
++    folder = _metadata_file(path).resolve().parent
++    if found := re.fullmatch(r"savepoint-([0-9a-f]{6})-[0-9a-f]+", folder.name):
++        return found[1]
++    if re.fullmatch(r"chk-\d+", folder.name) and re.fullmatch(r"[0-9a-f]{32}", folder.parent.name):
++        return folder.parent.name
++    return None
++
++
+ def manifest_writer(manifest: str) -> tuple[str, str]:
+     """manifest 파일 이름 앞의 Flink job id와 operator id."""
+     job_id, _, operator_id = manifest.rsplit("/", 1)[-1].rsplit("-", 4)[0].partition("-")
+diff --git a/src/data_check/rewind.py b/src/data_check/rewind.py
+index 4224ca8..9bf95ff 100644
+--- a/src/data_check/rewind.py
++++ b/src/data_check/rewind.py
+@@ -62,11 +62,13 @@ def diagnose(
+     waiting: Mapping[int, bool] | None = None,
+     kafka_problems: Sequence[str] | None = None,
+     carried: Collection[tuple[str, str, int]] = (),
++    savepoint_jobs: Collection[str] = (),
+ ) -> dict[str, Any]:
+     """`verdict`: safe(그대로 되돌림), rollback_first(표부터 되돌림), unsafe(되돌리면 안 됨), undecidable.
+ 
+     `waiting`은 savepoint가 품은 커밋 대기 manifest의 checkpoint 번호와 파일이 모두 남아 있는지. savepoint를
+     읽지 못했으면 None. `carried`는 그 manifest마다의 (job id, operator id, checkpoint 번호).
++    `savepoint_jobs`는 savepoint를 만든 작업의 job id(또는 그 앞부분)로 알려진 것.
+     """
+     commits = history(metadata, branch)
+     written = [c for c in commits if CHECKPOINT_ID in c.summary]
+@@ -91,6 +93,11 @@ def diagnose(
+     after = [c for c in mine if c.checkpoint_id > checkpoint_id]
+     before = [c for c in mine if c.checkpoint_id <= checkpoint_id]
+     doubts = _numbering_doubts(before, after, checkpoint_id, savepoint_time, carried)
++    if before and before[0].checkpoint_id == checkpoint_id:
++        # savepoint 번호의 manifest는 savepoint를 만든 작업이 쓴 것
++        known = [*savepoint_jobs]
++        known += [job for job, operator, n in carried if (operator, n) == (operator_id, checkpoint_id)]
++        doubts += _writer_doubts(before[0], checkpoint_id, known)
+     warnings: list[str] = []
+     blockers = [f"Kafka: {problem}" for problem in kafka_problems or ()]
+     # 작업을 멈추지 않고 만든 savepoint는 커밋을 일으키지 않음. FlinkSink는 그때 대기 중이던 데이터를 다음
+@@ -208,6 +215,22 @@ def _numbering_doubts(
+     return []
+ 
+ 
++def _writer_doubts(commit: _Commit, checkpoint_id: int, known: Sequence[str]) -> list[str]:
++    """번호가 같아도 다른 작업의 커밋일 수 있음. 상태 없이 시작한 작업은 그 번호까지 다시 셈."""
++    if not known:
++        return [
++            f"savepoint를 만든 작업의 job id를 몰라 checkpoint {checkpoint_id}의 커밋이 그 작업의 것인지 "
++            "확인하지 못함. --job-id로 줌"
++        ]
++    writer = commit.summary.get("flink.job-id", "")
++    if all(writer.startswith(job) for job in known):
++        return []
++    return [
++        f"checkpoint {checkpoint_id}의 커밋을 쓴 작업({writer or '기록 없음'})이 savepoint를 만든 작업"
++        f"({', '.join(sorted(set(known)))})과 다름"
++    ]
++
++
+ def _committed(commit: _Commit) -> datetime:
+     return datetime.fromtimestamp(commit.snapshot.timestamp_ms / 1000, UTC)
+ 
+diff --git a/tests/test_rewind.py b/tests/test_rewind.py
+index 7133540..637a8f9 100644
+--- a/tests/test_rewind.py
++++ b/tests/test_rewind.py
+@@ -14,6 +14,8 @@ from data_check.kafka import read_offsets
+ from data_check.rewind import diagnose
+ 
+ DATA = pa.table({"id": pa.array([1, 2])})
++JOB = "0123456789abcdef0123456789abcdef"
++OTHER = "f" * 32
+ 
+ 
+ @pytest.fixture
+@@ -21,11 +23,11 @@ def table(lake: Catalog):
+     return lake.create_table("shop.orders", schema=DATA.schema)
+ 
+ 
+-def flink(table, checkpoint, operator="sink-a"):
++def flink(table, checkpoint, operator="sink-a", job=JOB):
+     table.append(
+         DATA,
+         snapshot_properties={
+-            "flink.job-id": "job",
++            "flink.job-id": job,
+             "flink.operator-id": operator,
+             "flink.max-committed-checkpoint-id": str(checkpoint),
+         },
+@@ -34,6 +36,7 @@ def flink(table, checkpoint, operator="sink-a"):
+ 
+ 
+ def check(table, checkpoint, **options):
++    options.setdefault("savepoint_jobs", [JOB])
+     return diagnose(table.metadata, "lake.shop.orders", checkpoint, **options)
+ 
+ 
+@@ -157,7 +160,7 @@ def test_command_line_writes_both_reports(table, tmp_path, capsys):
+     flink(table, 4)
+     (tmp_path / "_metadata").write_bytes(metadata(checkpoint=3))
+     files = ["--json", str(tmp_path / "r.json"), "--markdown", str(tmp_path / "r.md")]
+-    base = ["rewind", "--table", "lake.shop.orders", "--skip-kafka"]
++    base = ["rewind", "--table", "lake.shop.orders", "--job-id", JOB, "--skip-kafka"]
+     assert main([*base, "--savepoint", str(tmp_path), *files]) == 1
+     result = json.loads((tmp_path / "r.json").read_text())
+     assert result["verdict"] == "rollback_first"
+@@ -220,7 +223,16 @@ def test_deleted_waiting_manifests_block_the_rewind(table, tmp_path):
+     assert read_waiting_manifests(str(tmp_path), [table.metadata.location]) == {
+         name.format(3): 3, name.format(5): 5,
+     }  # fmt: skip
+-    base = ["rewind", "--table", "lake.shop.orders", "--skip-kafka", "--savepoint", str(tmp_path)]
++    base = [
++        "rewind",
++        "--table",
++        "lake.shop.orders",
++        "--job-id",
++        JOB,
++        "--skip-kafka",
++        "--savepoint",
++        str(tmp_path),
++    ]
+     base += ["--savepoint-time", now.isoformat(), "--json", str(tmp_path / "r.json")]
+     assert main(base) == 1
+     result = json.loads((tmp_path / "r.json").read_text())
+@@ -237,11 +249,11 @@ def test_deleted_waiting_manifests_block_the_rewind(table, tmp_path):
+     ("manifest", "verdict"),
+     [
+         # savepoint를 만들 때 9번은 커밋 전이었고 그 뒤에 들어감
+-        ("job-sink_a-00000-0-9-00001.avro", "rollback_first"),
++        (f"{JOB}-sink_a-00000-0-9-00001.avro", "rollback_first"),
+         # 다른 작업, 다른 operator, 다른 번호의 파일은 근거가 아님
+-        ("other-sink_a-00000-0-9-00001.avro", "undecidable"),
+-        ("job-sink_b-00000-0-9-00001.avro", "undecidable"),
+-        ("job-sink_a-00000-0-8-00001.avro", "undecidable"),
++        (f"{OTHER}-sink_a-00000-0-9-00001.avro", "undecidable"),
++        (f"{JOB}-sink_b-00000-0-9-00001.avro", "undecidable"),
++        (f"{JOB}-sink_a-00000-0-8-00001.avro", "undecidable"),
+         (None, "undecidable"),
+     ],
+ )
+@@ -252,7 +264,16 @@ def test_a_commit_the_savepoint_was_still_waiting_for_is_not_a_restart(table, tm
+     flink(table, 11, "sink_a")
+     state = f"p{table.metadata.location}/metadata/{manifest}\x00".encode() if manifest else b""
+     (tmp_path / "_metadata").write_bytes(metadata(checkpoint=10) + state)
+-    base = ["rewind", "--table", "lake.shop.orders", "--skip-kafka", "--savepoint", str(tmp_path)]
++    base = [
++        "rewind",
++        "--table",
++        "lake.shop.orders",
++        "--job-id",
++        JOB,
++        "--skip-kafka",
++        "--savepoint",
++        str(tmp_path),
++    ]
+     main([*base, "--savepoint-time", now.isoformat(), "--json", str(tmp_path / "r.json")])
+     result = json.loads((tmp_path / "r.json").read_text())
+     assert result["verdict"] == verdict
+@@ -267,9 +288,18 @@ def test_a_restart_is_not_hidden_by_one_waiting_manifest(table, tmp_path):
+     for number in (8, 9):
+         flink(table, number, "sink_a")
+     table.maintenance.expire_snapshots().by_id(old).commit()
+-    state = f"p{table.metadata.location}/metadata/job-sink_a-00000-0-9-00001.avro\x00".encode()
++    state = f"p{table.metadata.location}/metadata/{JOB}-sink_a-00000-0-9-00001.avro\x00".encode()
+     (tmp_path / "_metadata").write_bytes(metadata(checkpoint=10) + state)
+-    base = ["rewind", "--table", "lake.shop.orders", "--skip-kafka", "--savepoint", str(tmp_path)]
++    base = [
++        "rewind",
++        "--table",
++        "lake.shop.orders",
++        "--job-id",
++        JOB,
++        "--skip-kafka",
++        "--savepoint",
++        str(tmp_path),
++    ]
+     assert main([*base, "--savepoint-time", now.isoformat()]) == 2
+ 
+ 
+@@ -277,5 +307,47 @@ def test_a_later_number_committed_before_the_savepoint_is_not_safe(table):
+     flink(table, 10, "sink_a")
+     flink(table, 11, "sink_a")
+     now = moment()
+-    result = diagnose(table.metadata, "lake.shop.orders", 10, savepoint_time=now)
++    result = check(table, 10, savepoint_time=now)
+     assert result["verdict"] == "undecidable" and "어긋나는" in result["doubts"][0]
++
++
++def test_the_same_number_from_another_job_is_not_the_savepoint(table, tmp_path):
++    for number in (8, 9):
++        flink(table, number)
++    flink(table, 10, job=OTHER)
++    flink(table, 20, job=OTHER)
++    result = check(table, 10)
++    assert (result["verdict"], result["plan"]) == ("undecidable", [])
++    assert OTHER in result["doubts"][0]
++    unknown = check(table, 10, savepoint_jobs=[])
++    assert unknown["verdict"] == "undecidable" and "--job-id" in unknown["doubts"][0]
++    assert check(table, 10, savepoint_jobs=[OTHER[:6]])["verdict"] == "rollback_first"
++
++
++@pytest.mark.parametrize(
++    ("folder", "verdict"),
++    [
++        (f"savepoint-{JOB[:6]}-0a1b2c3d4e5f", 1),
++        (f"savepoint-{OTHER[:6]}-0a1b2c3d4e5f", 2),
++        (f"{JOB}/chk-3", 1),
++        (f"{OTHER}/chk-3", 2),
++        ("copied", 2),
++    ],
++)
++def test_the_savepoint_folder_names_its_job(table, tmp_path, folder, verdict):
++    flink(table, 3)
++    flink(table, 4)
++    (tmp_path / folder).mkdir(parents=True)
++    (tmp_path / folder / "_metadata").write_bytes(metadata(checkpoint=3))
++    base = ["rewind", "--table", "lake.shop.orders", "--skip-kafka", "--savepoint"]
++    assert main([*base, str(tmp_path / folder)]) == verdict
++    assert main([*base, str(tmp_path / folder / "_metadata")]) == verdict
++
++
++def test_a_waiting_manifest_of_the_same_number_names_the_job(table, tmp_path):
++    flink(table, 10)
++    flink(table, 11)
++    state = f"p{table.metadata.location}/metadata/{OTHER}-sink-a-00000-0-10-00001.avro\x00".encode()
++    (tmp_path / "_metadata").write_bytes(metadata(checkpoint=10) + state)
++    base = ["rewind", "--table", "lake.shop.orders", "--skip-kafka", "--job-id", JOB, "--savepoint"]
++    assert main([*base, str(tmp_path)]) == 2

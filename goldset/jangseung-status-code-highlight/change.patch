@@ -1,0 +1,766 @@
+diff --git a/apps/studio/components/code-panel.test.tsx b/apps/studio/components/code-panel.test.tsx
+new file mode 100644
+index 00000000..fa52e41f
+--- /dev/null
++++ b/apps/studio/components/code-panel.test.tsx
+@@ -0,0 +1,51 @@
++import { renderToStaticMarkup } from "react-dom/server";
++import { describe, expect, it } from "vitest";
++import { buildFileTree } from "@/lib/file-tree";
++import { FileTreeList } from "./code-panel";
++
++const nodes = buildFileTree(["src/index.ts", "src/a/z.ts", "src/a/a.ts", "README.md"]);
++
++describe("FileTreeList", () => {
++  it("폴더가 파일보다 먼저 보이고, 접힌 폴더는 안의 파일을 그리지 않는다", () => {
++    const html = renderToStaticMarkup(
++      <FileTreeList nodes={nodes} depth={0} expanded={new Set()} onToggle={() => undefined} onOpen={() => undefined} changeOf={() => undefined} />,
++    );
++    expect(html).toContain("src");
++    expect(html).toContain("README.md");
++    expect(html).not.toContain("index.ts");
++    expect(html.indexOf("src")).toBeLessThan(html.indexOf("README.md"));
++  });
++
++  it("펼친 폴더는 자식을 이름순으로 그리고, 활성 파일에 aria-current를 단다", () => {
++    const html = renderToStaticMarkup(
++      <FileTreeList
++        nodes={nodes}
++        depth={0}
++        expanded={new Set(["src", "src/a"])}
++        onToggle={() => undefined}
++        active="src/a/a.ts"
++        onOpen={() => undefined}
++        changeOf={() => undefined}
++      />,
++    );
++    expect(html).toContain("index.ts");
++    expect(html).toContain("a.ts");
++    expect(html).toContain("z.ts");
++    expect(html.indexOf(">a.ts<")).toBeLessThan(html.indexOf(">z.ts<"));
++    expect(html).toMatch(/aria-current="true"[^>]*>[\s\S]*?a\.ts/);
++  });
++
++  it("바뀐 파일이면 배지를 함께 보인다", () => {
++    const html = renderToStaticMarkup(
++      <FileTreeList
++        nodes={nodes}
++        depth={0}
++        expanded={new Set()}
++        onToggle={() => undefined}
++        onOpen={() => undefined}
++        changeOf={(path) => (path === "README.md" ? "modified" : undefined)}
++      />,
++    );
++    expect(html).toContain("수정");
++  });
++});
+diff --git a/apps/studio/components/code-panel.tsx b/apps/studio/components/code-panel.tsx
+index 40f94c7e..1952e7ce 100644
+--- a/apps/studio/components/code-panel.tsx
++++ b/apps/studio/components/code-panel.tsx
+@@ -1,6 +1,7 @@
+ "use client";
+ 
+ import { memo, useEffect, useMemo, useState } from "react";
++import { ancestorsOf, buildFileTree, type FileTreeNode } from "@/lib/file-tree";
+ import { languageFor, type HighlightedLine } from "@/lib/highlight";
+ import { latestWrite, type SessionView } from "@/lib/session-view";
+ import type { CodeFile, CodeSearch, CodeTree } from "@/lib/studio-events";
+@@ -37,6 +38,8 @@ export function CodePanel({ view }: { view: SessionView }) {
+   const [follow, setFollow] = useState(true);
+   const [loadingMore, setLoadingMore] = useState(false);
+   const [error, setError] = useState<string>();
++  // 접고 펼친 폴더 경로. 사용자가 고른 상태를 기억하고, 활성 파일·찾기 결과의 조상 폴더만 자동으로 더한다
++  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+ 
+   // 쓰기, 요청 완료, 체크포인트·되돌리기·가져오기, 서비스 안에서 명령이 바꾼 파일이 있을 때마다 목록을 새로 받는다
+   const revision = `${write.count}|${view.completedRuns}|${snapshot.checkpoints[0]?.sha ?? ""}|${snapshot.status}|${snapshot.fileRevision ?? 0}`;
+@@ -108,6 +111,40 @@ export function CodePanel({ view }: { view: SessionView }) {
+     setSelected(path);
+     setShowDiff(false);
+   };
++  const treeNodes = useMemo(() => buildFileTree(files), [files]);
++  const toggleFolder = (path: string) => {
++    setExpanded((prev) => {
++      const next = new Set(prev);
++      if (next.has(path)) next.delete(path);
++      else next.add(path);
++      return next;
++    });
++  };
++
++  // 활성 파일의 조상 폴더는 늘 펼친다. 경로 찾기로 좁힌 동안에는 찾은 파일들의 조상 폴더도 함께 펼쳐, 결과가 접힌 채 숨지 않게 한다.
++  // 렌더 중에 이전 값과 비교해 상태를 맞추는 방식으로 두어, 효과 안에서 곧바로 setState하지 않는다
++  const autoReveal = useMemo(() => {
++    const reveal = mode === "path" && needle ? (active ? [active, ...files] : files) : active ? [active] : [];
++    const ancestors = new Set<string>();
++    for (const path of reveal) for (const ancestor of ancestorsOf(path)) ancestors.add(ancestor);
++    return ancestors;
++  }, [active, needle, mode, files]);
++  const [appliedReveal, setAppliedReveal] = useState<ReadonlySet<string>>();
++  if (appliedReveal !== autoReveal) {
++    setAppliedReveal(autoReveal);
++    if (autoReveal.size > 0) {
++      setExpanded((prev) => {
++        let changed = false;
++        const next = new Set(prev);
++        for (const path of autoReveal)
++          if (!next.has(path)) {
++            next.add(path);
++            changed = true;
++          }
++        return changed ? next : prev;
++      });
++    }
++  }
+ 
+   async function loadMore() {
+     if (!tree) return;
+@@ -217,22 +254,21 @@ export function CodePanel({ view }: { view: SessionView }) {
+             {search?.truncated && <p className="px-2 py-1 text-xs text-muted">결과가 많아 일부만 보여 줍니다. 더 좁혀서 찾아 보세요.</p>}
+           </div>
+         ) : (
+-          <ul className="px-2 py-1 pb-3">
+-            {needle && files.length === 0 && <li className="px-2 py-1 text-xs text-muted">&apos;{needle}&apos;와 맞는 파일이 없습니다.</li>}
+-            {files.map((path) => (
+-              <li key={path}>
+-                <FileButton path={path} active={active === path} onOpen={open} badge={changeOf(path)} fresh={false} />
+-              </li>
+-            ))}
++          <div className="px-2 py-1 pb-3">
++            {needle && files.length === 0 && <p className="px-2 py-1 text-xs text-muted">&apos;{needle}&apos;와 맞는 파일이 없습니다.</p>}
++            <FileTreeList nodes={treeNodes} depth={0} expanded={expanded} onToggle={toggleFolder} active={active} onOpen={open} changeOf={changeOf} />
+             {tree && files.length < tree.total && (
+-              <li className="px-2 py-1">
+-                <button type="button" onClick={() => void loadMore()} disabled={loadingMore} className="w-full rounded-control border border-line px-2 py-1 text-xs hover:border-ink disabled:opacity-60">
+-                  {loadingMore ? "불러오는 중" : `더 보기 (${(tree.total - files.length).toLocaleString()}개 남음)`}
+-                </button>
+-              </li>
++              <button
++                type="button"
++                onClick={() => void loadMore()}
++                disabled={loadingMore}
++                className="mt-1 w-full rounded-control border border-line px-2 py-1 text-xs hover:border-ink disabled:opacity-60"
++              >
++                {loadingMore ? "불러오는 중" : `더 보기 (${(tree.total - files.length).toLocaleString()}개 남음)`}
++              </button>
+             )}
+-            {tree?.truncated && <li className="px-2 py-1 text-xs text-muted">파일이 아주 많아 일부만 셌습니다.</li>}
+-          </ul>
++            {tree?.truncated && <p className="px-2 py-1 text-xs text-muted">파일이 아주 많아 일부만 셌습니다.</p>}
++          </div>
+         )}
+       </aside>
+ 
+@@ -326,6 +362,91 @@ function FileButton({
+   );
+ }
+ 
++/** 깊이만큼 들여써 폴더는 접고 펼 수 있게, 파일은 눌러서 열게 그린다. 접힌 폴더 안은 그리지 않아 파일이 많아도 가볍다 */
++export function FileTreeList({
++  nodes,
++  depth,
++  expanded,
++  onToggle,
++  active,
++  onOpen,
++  changeOf,
++}: {
++  nodes: FileTreeNode[];
++  depth: number;
++  expanded: ReadonlySet<string>;
++  onToggle: (path: string) => void;
++  active?: string;
++  onOpen: (path: string) => void;
++  changeOf: (path: string) => "added" | "modified" | "deleted" | undefined;
++}) {
++  return (
++    <ul>
++      {nodes.map((node) =>
++        node.type === "folder" ? (
++          <li key={node.path}>
++            <button
++              type="button"
++              onClick={() => onToggle(node.path)}
++              aria-expanded={expanded.has(node.path)}
++              style={{ paddingLeft: depth * 14 + 8 }}
++              className="flex w-full items-center gap-1.5 rounded py-1 pr-2 text-left font-mono text-xs hover:bg-ground"
++            >
++              <ChevronIcon open={expanded.has(node.path)} />
++              <FolderIcon />
++              <span className="min-w-0 flex-1 truncate">{node.name}</span>
++            </button>
++            {expanded.has(node.path) && (
++              <FileTreeList nodes={node.children} depth={depth + 1} expanded={expanded} onToggle={onToggle} active={active} onOpen={onOpen} changeOf={changeOf} />
++            )}
++          </li>
++        ) : (
++          <li key={node.path}>
++            <button
++              type="button"
++              onClick={() => onOpen(node.path)}
++              aria-current={active === node.path}
++              title={node.path}
++              style={{ paddingLeft: depth * 14 + 28 }}
++              className={`flex w-full items-center gap-1.5 rounded py-1 pr-2 text-left font-mono text-xs ${active === node.path ? "bg-ground" : "hover:bg-ground"}`}
++            >
++              <FileIcon />
++              <span className="min-w-0 flex-1 truncate">{node.name}</span>
++              {changeOf(node.path) && <span className={`shrink-0 ${CHANGE_TONE[changeOf(node.path)!]}`}>{CHANGE_LABEL[changeOf(node.path)!]}</span>}
++            </button>
++          </li>
++        ),
++      )}
++    </ul>
++  );
++}
++
++/** 접힘·펼침을 나타내는 삼각형. 펼치면 90도 돌아 아래를 본다 */
++function ChevronIcon({ open }: { open: boolean }) {
++  return (
++    <svg aria-hidden viewBox="0 0 16 16" className={`size-3 shrink-0 text-muted transition-transform ${open ? "rotate-90" : ""}`}>
++      <path d="M5 3l6 5-6 5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
++    </svg>
++  );
++}
++
++function FolderIcon() {
++  return (
++    <svg aria-hidden viewBox="0 0 16 16" className="size-3.5 shrink-0 text-muted">
++      <path d="M1.5 3.5a1 1 0 0 1 1-1h3.4l1.2 1.4h5.4a1 1 0 0 1 1 1v7.1a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-8.5Z" fill="currentColor" />
++    </svg>
++  );
++}
++
++function FileIcon() {
++  return (
++    <svg aria-hidden viewBox="0 0 16 16" className="size-3.5 shrink-0 text-muted">
++      <path d="M4 1.5h5l3 3v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" strokeWidth="1.1" />
++      <path d="M9 1.5V4a1 1 0 0 0 1 1h2.5" fill="none" stroke="currentColor" strokeWidth="1.1" />
++    </svg>
++  );
++}
++
+ /** 줄 번호와 함께 보여 준다. 아직 강조하지 않은 줄과 강조하지 않는 파일은 평문으로 두고, 긴 줄은 가로로 스크롤한다 */
+ function CodeLines({ path, content }: { path: string; content: string }) {
+   const highlighted = useHighlightedCode(content, languageFor(path));
+diff --git a/apps/studio/components/log-panel.test.tsx b/apps/studio/components/log-panel.test.tsx
+new file mode 100644
+index 00000000..533b4a59
+--- /dev/null
++++ b/apps/studio/components/log-panel.test.tsx
+@@ -0,0 +1,29 @@
++import { renderToStaticMarkup } from "react-dom/server";
++import { describe, expect, it } from "vitest";
++import { LogPanel } from "./log-panel";
++
++describe("LogPanel", () => {
++  it("에러·경고·플랫폼 줄을 각각 다른 색 클래스로 그린다", () => {
++    const html = renderToStaticMarkup(
++      <LogPanel
++        logs={[
++          { service: "web", text: "Error: 연결 실패", at: "2024-01-01T00:00:00.000Z" },
++          { service: "web", text: "WARN deprecated option", at: "2024-01-01T00:00:01.000Z" },
++          { service: "web", text: "[b-studio] 체크포인트를 만들었습니다", at: "2024-01-01T00:00:02.000Z" },
++          { service: "web", text: "GET /health 200 3ms", at: "2024-01-01T00:00:03.000Z" },
++        ]}
++        services={["web"]}
++      />,
++    );
++    expect(html).toContain("text-fail");
++    expect(html).toContain("text-wait");
++    expect(html).toContain("text-ink font-semibold");
++    expect(html).toContain("text-pass");
++    expect(html).toContain("Error: 연결 실패");
++  });
++
++  it("로그가 없으면 안내 문구를 보인다", () => {
++    const html = renderToStaticMarkup(<LogPanel logs={[]} services={[]} />);
++    expect(html).toContain("아직 로그가 없습니다.");
++  });
++});
+diff --git a/apps/studio/components/log-panel.tsx b/apps/studio/components/log-panel.tsx
+index c603fcc8..02e18d13 100644
+--- a/apps/studio/components/log-panel.tsx
++++ b/apps/studio/components/log-panel.tsx
+@@ -1,10 +1,20 @@
+ "use client";
+ 
+-import { useEffect, useRef, useState } from "react";
++import { useEffect, useMemo, useRef, useState } from "react";
++import { highlightLogLine, type LogTone } from "@/lib/log-highlight";
+ import type { LogEntry } from "@/lib/session-view";
+ 
+ const ALL = "all";
+ 
++/** 톤마다 쓸 Tailwind 색. platform은 색뿐 아니라 굵기로도 눈에 띄게 한다 */
++const TONE_CLASS: Record<LogTone, string> = {
++  fail: "text-fail",
++  wait: "text-wait",
++  muted: "text-muted",
++  pass: "text-pass",
++  platform: "text-ink font-semibold",
++};
++
+ export function LogPanel({ logs, services }: { logs: LogEntry[]; services: string[] }) {
+   const [filter, setFilter] = useState(ALL);
+   const [follow, setFollow] = useState(true);
+@@ -40,14 +50,24 @@ export function LogPanel({ logs, services }: { logs: LogEntry[]; services: strin
+         {visible.length === 0 ? (
+           <span className="text-muted">아직 로그가 없습니다.</span>
+         ) : (
+-          visible.map((log, index) => (
+-            <div key={index} className="whitespace-pre-wrap break-all">
+-              <span className="text-muted">{log.service.padEnd(8)}</span>
+-              {log.text}
+-            </div>
+-          ))
++          visible.map((log, index) => <LogLine key={index} service={log.service} text={log.text} />)
+         )}
+       </pre>
+     </div>
+   );
+ }
++
++/** 강조는 줄마다 한 번만 계산해 두고, 이미 그린 줄은 다시 나누지 않는다 */
++function LogLine({ service, text }: { service: string; text: string }) {
++  const tokens = useMemo(() => highlightLogLine(text), [text]);
++  return (
++    <div className="whitespace-pre-wrap break-all">
++      <span className="text-muted">{service.padEnd(8)}</span>
++      {tokens.map((token, index) => (
++        <span key={index} className={token.tone ? TONE_CLASS[token.tone] : undefined}>
++          {token.content}
++        </span>
++      ))}
++    </div>
++  );
++}
+diff --git a/apps/studio/lib/file-tree.test.ts b/apps/studio/lib/file-tree.test.ts
+new file mode 100644
+index 00000000..37d76bcb
+--- /dev/null
++++ b/apps/studio/lib/file-tree.test.ts
+@@ -0,0 +1,60 @@
++import { describe, expect, it } from 'vitest';
++import { ancestorsOf, buildFileTree } from './file-tree';
++
++describe('buildFileTree', () => {
++  it('평평한 경로에서 폴더 트리를 만들고, 폴더를 먼저 이름순으로 둔다', () => {
++    const tree = buildFileTree(['b.ts', 'src/index.ts', 'src/a/z.ts', 'src/a/a.ts', 'a.ts', 'src/b/y.ts']);
++
++    expect(tree).toEqual([
++      {
++        type: 'folder',
++        name: 'src',
++        path: 'src',
++        children: [
++          {
++            type: 'folder',
++            name: 'a',
++            path: 'src/a',
++            children: [
++              { type: 'file', name: 'a.ts', path: 'src/a/a.ts' },
++              { type: 'file', name: 'z.ts', path: 'src/a/z.ts' },
++            ],
++          },
++          {
++            type: 'folder',
++            name: 'b',
++            path: 'src/b',
++            children: [{ type: 'file', name: 'y.ts', path: 'src/b/y.ts' }],
++          },
++          { type: 'file', name: 'index.ts', path: 'src/index.ts' },
++        ],
++      },
++      { type: 'file', name: 'a.ts', path: 'a.ts' },
++      { type: 'file', name: 'b.ts', path: 'b.ts' },
++    ]);
++  });
++
++  it('같은 경로가 여러 번 나와도 한 번만 담는다', () => {
++    const tree = buildFileTree(['src/index.ts', 'src/index.ts']);
++    expect(tree).toEqual([{ type: 'folder', name: 'src', path: 'src', children: [{ type: 'file', name: 'index.ts', path: 'src/index.ts' }] }]);
++  });
++
++  it('빈 목록이면 빈 트리를 돌려준다', () => {
++    expect(buildFileTree([])).toEqual([]);
++  });
++
++  it('앞뒤 슬래시나 빈 조각은 무시한다', () => {
++    const tree = buildFileTree(['/src//index.ts']);
++    expect(tree).toEqual([{ type: 'folder', name: 'src', path: 'src', children: [{ type: 'file', name: 'index.ts', path: 'src/index.ts' }] }]);
++  });
++});
++
++describe('ancestorsOf', () => {
++  it('루트에 가까운 순서로 조상 폴더 경로를 돌려준다', () => {
++    expect(ancestorsOf('src/a/b/file.ts')).toEqual(['src', 'src/a', 'src/a/b']);
++  });
++
++  it('최상위 파일이면 빈 배열', () => {
++    expect(ancestorsOf('file.ts')).toEqual([]);
++  });
++});
+diff --git a/apps/studio/lib/file-tree.ts b/apps/studio/lib/file-tree.ts
+new file mode 100644
+index 00000000..9096b904
+--- /dev/null
++++ b/apps/studio/lib/file-tree.ts
+@@ -0,0 +1,96 @@
++/** 코드 탭의 "모든 파일" 목록을 접고 펼 수 있는 폴더 트리로 보여 줄 때 쓰는 순수 함수들. 서버에서 받은 평평한 경로 목록만 다루고, 그리기는 컴포넌트가 한다 */
++
++export interface FileTreeFolder {
++  type: 'folder';
++  /** 폴더 이름만 (경로 아님) */
++  name: string;
++  /** 루트부터의 전체 경로 */
++  path: string;
++  children: FileTreeNode[];
++}
++
++export interface FileTreeFile {
++  type: 'file';
++  name: string;
++  path: string;
++}
++
++export type FileTreeNode = FileTreeFolder | FileTreeFile;
++
++interface MutableFolder {
++  name: string;
++  path: string;
++  children: Map<string, MutableFile | MutableFolder>;
++}
++
++interface MutableFile {
++  name: string;
++  path: string;
++}
++
++function isFolder(node: MutableFile | MutableFolder): node is MutableFolder {
++  return 'children' in node;
++}
++
++/** 평평한 경로 목록에서 폴더 트리를 만든다. 순서는 상관없고, 같은 경로가 여러 번 나와도 한 번만 담는다 */
++export function buildFileTree(paths: readonly string[]): FileTreeNode[] {
++  const root = new Map<string, MutableFile | MutableFolder>();
++
++  for (const raw of paths) {
++    const parts = raw.split('/').filter(Boolean);
++    if (parts.length === 0) continue;
++
++    let children = root;
++    let currentPath = '';
++    for (let index = 0; index < parts.length; index++) {
++      const name = parts[index]!;
++      currentPath = currentPath ? `${currentPath}/${name}` : name;
++      const isLast = index === parts.length - 1;
++      const existing = children.get(name);
++
++      if (isLast) {
++        // 파일 경로가 다른 파일의 부모로도 쓰이는 이상한 입력이면 이미 있는 폴더를 그대로 둔다
++        if (!existing) children.set(name, { name, path: currentPath });
++        continue;
++      }
++
++      if (existing && isFolder(existing)) {
++        children = existing.children;
++        continue;
++      }
++
++      // 아직 없거나(또는 같은 이름의 파일 항목뿐이면) 폴더로 만든다
++      const folder: MutableFolder = { name, path: currentPath, children: new Map() };
++      children.set(name, folder);
++      children = folder.children;
++    }
++  }
++
++  return sortedNodes(root);
++}
++
++function sortedNodes(children: Map<string, MutableFile | MutableFolder>): FileTreeNode[] {
++  const nodes: FileTreeNode[] = [...children.values()].map((node) =>
++    isFolder(node) ? { type: 'folder', name: node.name, path: node.path, children: sortedNodes(node.children) } : { type: 'file', name: node.name, path: node.path },
++  );
++  return nodes.sort(compareNodes);
++}
++
++/** 폴더가 파일보다 먼저, 같은 종류끼리는 이름순(로케일에 기대지 않는 단순 비교) */
++function compareNodes(a: FileTreeNode, b: FileTreeNode): number {
++  if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
++  if (a.name === b.name) return 0;
++  return a.name < b.name ? -1 : 1;
++}
++
++/** path의 조상 폴더 경로들을 루트에 가까운 순서로. 파일 자신이나 최상위 파일이면 빈 배열 */
++export function ancestorsOf(path: string): string[] {
++  const parts = path.split('/').filter(Boolean);
++  const ancestors: string[] = [];
++  let current = '';
++  for (let index = 0; index < parts.length - 1; index++) {
++    current = current ? `${current}/${parts[index]}` : parts[index]!;
++    ancestors.push(current);
++  }
++  return ancestors;
++}
+diff --git a/apps/studio/lib/log-highlight.test.ts b/apps/studio/lib/log-highlight.test.ts
+new file mode 100644
+index 00000000..de11ed12
+--- /dev/null
++++ b/apps/studio/lib/log-highlight.test.ts
+@@ -0,0 +1,91 @@
++import { describe, expect, it } from 'vitest';
++import { classifyLine, highlightLogLine, stripAnsi } from './log-highlight';
++
++const ESC = '\x1b';
++
++describe('classifyLine', () => {
++  it('b-studio 플랫폼 줄을 가장 먼저 알아본다', () => {
++    expect(classifyLine('[b-studio] 샌드박스를 켭니다')).toBe('platform');
++  });
++
++  it('스택 트레이스(at 로 시작)와 에러 낱말을 fail로 본다', () => {
++    expect(classifyLine('at Object.<anonymous> (index.js:1:1)')).toBe('fail');
++    expect(classifyLine('\tat Object.<anonymous> (index.js:1:1)')).toBe('fail');
++    expect(classifyLine('Error: 알 수 없는 오류')).toBe('fail');
++    expect(classifyLine('Unhandled Exception in worker')).toBe('fail');
++    expect(classifyLine('build FAILED')).toBe('fail');
++  });
++
++  it('경고는 줄 전체가 wait. INFO·DEBUG 줄은 줄 전체를 흐리게 하지 않고 그 단어만 흐리게 한다', () => {
++    expect(classifyLine('WARN deprecated option used')).toBe('wait');
++    expect(classifyLine('INFO server started')).toBeUndefined();
++    expect(classifyLine('DEBUG cache miss')).toBeUndefined();
++    expect(highlightLogLine('INFO server started')).toEqual([{ content: 'INFO', tone: 'muted' }, { content: ' server started' }]);
++  });
++
++  it('들여쓴 스택 트레이스와 Caused by 줄도 fail로 본다(Java·Node)', () => {
++    expect(classifyLine('    at com.example.api.OrderController.get(OrderController.java:42)')).toBe('fail');
++    expect(classifyLine('Caused by: java.lang.IllegalStateException: boom')).toBe('fail');
++    expect(classifyLine('\t... 12 more')).toBe('fail');
++  });
++
++  it('아무 것도 아니면 undefined', () => {
++    expect(classifyLine('그냥 평범한 한 줄')).toBeUndefined();
++  });
++});
++
++describe('stripAnsi', () => {
++  it('색 이스케이프 코드를 지운다', () => {
++    expect(stripAnsi(`${ESC}[31mred${ESC}[0m plain`)).toBe('red plain');
++  });
++
++  it('이스케이프가 없으면 그대로 돌려준다', () => {
++    expect(stripAnsi('plain text')).toBe('plain text');
++  });
++});
++
++describe('highlightLogLine', () => {
++  it('타임스탬프를 muted로, 나머지는 줄 톤 없이 나눈다', () => {
++    const tokens = highlightLogLine('2024-01-01T12:00:00.123Z server ready');
++    expect(tokens[0]).toEqual({ content: '2024-01-01T12:00:00.123Z', tone: 'muted' });
++    expect(tokens[1]).toEqual({ content: ' server ready' });
++    expect(tokens.map((token) => token.content).join('')).toBe('2024-01-01T12:00:00.123Z server ready');
++  });
++
++  it('2xx는 pass, 4xx/5xx는 fail로 상태 코드를 강조한다', () => {
++    const ok = highlightLogLine('GET /api/health 200 12ms');
++    expect(ok.find((token) => token.content === '200')).toEqual({ content: '200', tone: 'pass' });
++
++    const notFound = highlightLogLine('GET /missing 404 3ms');
++    expect(notFound.find((token) => token.content === '404')).toEqual({ content: '404', tone: 'fail' });
++
++    const serverError = highlightLogLine('POST /webhook 502 9ms');
++    expect(serverError.find((token) => token.content === '502')).toEqual({ content: '502', tone: 'fail' });
++  });
++
++  it('에러 줄은 전체가 fail 톤이고, 그 안의 상태 코드는 여전히 정확한 톤을 유지한다', () => {
++    const tokens = highlightLogLine('Error: request to /x failed with 500');
++    expect(tokens.every((token) => token.tone === 'fail')).toBe(true);
++  });
++
++  it('b-studio 플랫폼 줄은 platform 톤', () => {
++    const tokens = highlightLogLine('[b-studio] 체크포인트를 만들었습니다');
++    expect(tokens[0]!.tone).toBe('platform');
++  });
++
++  it('ANSI 색은 줄 톤이 없을 때만 바탕으로 쓰인다', () => {
++    const tokens = highlightLogLine(`${ESC}[31mplain red text${ESC}[0m`);
++    expect(tokens).toEqual([{ content: 'plain red text', tone: 'fail' }]);
++  });
++
++  it('빈 줄은 빈 조각 하나를 돌려준다', () => {
++    expect(highlightLogLine('')).toEqual([{ content: '' }]);
++  });
++
++  it('1,000줄을 빠르게 처리한다', () => {
++    const lines = Array.from({ length: 1000 }, (_, index) => `2024-01-01T00:00:00.000Z INFO request ${index} finished with 200 in 12ms`);
++    const start = performance.now();
++    for (const line of lines) highlightLogLine(line);
++    expect(performance.now() - start).toBeLessThan(200);
++  });
++});
+diff --git a/apps/studio/lib/log-highlight.ts b/apps/studio/lib/log-highlight.ts
+new file mode 100644
+index 00000000..e517bdd3
+--- /dev/null
++++ b/apps/studio/lib/log-highlight.ts
+@@ -0,0 +1,156 @@
++/**
++ * 로그 탭에서 한 줄을 강조 표시할 때 쓰는 순수 함수들. 정규식은 모듈 위에서 한 번만 만들어 두고,
++ * 한 줄마다 O(줄 길이)로만 훑어 1,000줄이 넘어도 빠르다.
++ */
++
++export type LogTone = 'fail' | 'wait' | 'muted' | 'pass' | 'platform';
++
++export interface LogToken {
++  content: string;
++  tone?: LogTone;
++}
++
++interface Span {
++  start: number;
++  end: number;
++  tone: LogTone;
++}
++
++const PLATFORM_PREFIX = '[b-studio]';
++
++/** 시각. ISO(2024-01-01T12:00:00.123Z)와 맨 시:분:초(12:00:00.123)를 모두 찾는다 */
++const TIMESTAMP = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?|\b\d{2}:\d{2}:\d{2}(?:\.\d+)?\b/g;
++/** HTTP 상태 코드. 2xx/4xx/5xx만 다루고(3xx는 강조 대상이 아님) 앞뒤가 글자·숫자가 아니어야 한다 */
++const STATUS_CODE = /\b(?:2\d{2}|4\d{2}|5\d{2})\b/g;
++
++/** ANSI SGR(색·굵기) 이스케이프. `\x1b[` 뒤에 숫자와 세미콜론이 오고 `m`으로 끝난다 */
++const ANSI_SGR = /\x1b\[([0-9;]*)m/g;
++
++/** 자주 쓰는 기본 전경색 코드만 톤으로 옮긴다. 그 외 코드(굵게, 배경색 등)는 이스케이프만 지우고 무시한다 */
++const ANSI_FOREGROUND_TONE: Partial<Record<string, LogTone>> = {
++  '2': 'muted',
++  '31': 'fail',
++  '91': 'fail',
++  '32': 'pass',
++  '92': 'pass',
++  '33': 'wait',
++  '93': 'wait',
++  '90': 'muted',
++  '37': 'muted',
++};
++
++/**
++ * 줄 전체의 성격을 정한다. 우선순위: b-studio 플랫폼 줄 > 스택 트레이스/에러 > 경고.
++ * INFO·DEBUG는 줄 전체가 아니라 그 단어만 흐리게 한다(Spring처럼 거의 모든 줄에 INFO가 있으면 로그가 통째로 흐려진다).
++ * 아무 것도 아니면 undefined(기본 색)를 돌려준다
++ */
++export function classifyLine(text: string): LogTone | undefined {
++  if (text.startsWith(PLATFORM_PREFIX)) return 'platform';
++  if (isStackTraceLine(text)) return 'fail';
++  if (/\b(error|exception|fail(?:ed|ure)?)\b/i.test(text)) return 'fail';
++  if (/\bwarn(?:ing)?\b/i.test(text)) return 'wait';
++  return undefined;
++}
++
++/** 스택 트레이스 줄: 들여쓴 "at …"(Java·Node), "Caused by:", "... N more" */
++const STACK_TRACE = /^\s*(?:at\s|Caused by:|\.\.\. \d+ more)/;
++function isStackTraceLine(text: string): boolean {
++  return STACK_TRACE.test(text);
++}
++
++/** 로그 수준 단어 INFO·DEBUG·TRACE. 그 단어만 흐리게 한다 */
++const QUIET_LEVEL = /\b(?:INFO|DEBUG|TRACE)\b/g;
++
++/** ANSI 이스케이프 코드를 지운 순수 문자열만 필요할 때 */
++export function stripAnsi(text: string): string {
++  return splitAnsi(text).text;
++}
++
++/** ANSI 이스케이프를 지우면서, 기본 전경색이 칠해진 구간을 톤과 함께 남긴다 */
++function splitAnsi(rawText: string): { text: string; colorSpans: Span[] } {
++  if (!rawText.includes('\x1b')) return { text: rawText, colorSpans: [] };
++
++  const colorSpans: Span[] = [];
++  let text = '';
++  let current: LogTone | undefined;
++  let spanStart = 0;
++  let lastIndex = 0;
++  ANSI_SGR.lastIndex = 0;
++
++  const closeSpan = (endInClean: number) => {
++    if (current && endInClean > spanStart) colorSpans.push({ start: spanStart, end: endInClean, tone: current });
++  };
++
++  let match: RegExpExecArray | null;
++  while ((match = ANSI_SGR.exec(rawText))) {
++    text += rawText.slice(lastIndex, match.index);
++    closeSpan(text.length);
++    spanStart = text.length;
++
++    const codes = match[1] ? match[1].split(';') : ['0'];
++    for (const code of codes) {
++      if (code === '' || code === '0') current = undefined;
++      else if (code in ANSI_FOREGROUND_TONE) current = ANSI_FOREGROUND_TONE[code];
++    }
++    lastIndex = ANSI_SGR.lastIndex;
++  }
++  text += rawText.slice(lastIndex);
++  closeSpan(text.length);
++
++  return { text, colorSpans };
++}
++
++/** 시각·상태 코드 구간을 찾는다(줄 안 어디든). 서로 겹치면 먼저 찾은 쪽(시각)을 남긴다 */
++function findPatternSpans(text: string): Span[] {
++  const spans: Span[] = [];
++  for (const match of text.matchAll(TIMESTAMP)) spans.push({ start: match.index, end: match.index + match[0].length, tone: 'muted' });
++  for (const match of text.matchAll(QUIET_LEVEL)) spans.push({ start: match.index, end: match.index + match[0].length, tone: 'muted' });
++  for (const match of text.matchAll(STATUS_CODE)) {
++    const code = Number(match[0]);
++    spans.push({ start: match.index, end: match.index + match[0].length, tone: code < 300 ? 'pass' : 'fail' });
++  }
++  spans.sort((a, b) => a.start - b.start || a.end - b.end);
++
++  const result: Span[] = [];
++  let lastEnd = -1;
++  for (const span of spans) {
++    if (span.start < lastEnd) continue;
++    result.push(span);
++    lastEnd = span.end;
++  }
++  return result;
++}
++
++/**
++ * 로그 한 줄을 강조용 조각으로 나눈다. ANSI를 지우고, 줄 전체 톤(에러·경고 등)을 정한 뒤,
++ * 시각·상태 코드처럼 더 구체적인 구간이 있으면 그 자리만 다른 톤으로 덮어쓴다.
++ * ANSI 색은 줄 전체 톤이 정해지지 않았을 때만 바탕으로 쓴다(줄 색이 이미 있으면 그게 더 믿을 만하다)
++ */
++export function highlightLogLine(rawLine: string): LogToken[] {
++  const { text, colorSpans } = splitAnsi(rawLine);
++  if (text.length === 0) return [{ content: '' }];
++
++  const lineTone = classifyLine(text);
++  const tones = new Array<LogTone | undefined>(text.length).fill(lineTone);
++
++  if (!lineTone) {
++    for (const span of colorSpans) for (let index = span.start; index < span.end; index++) tones[index] = span.tone;
++  }
++  for (const span of findPatternSpans(text)) for (let index = span.start; index < span.end; index++) tones[index] = span.tone;
++
++  return coalesce(text, tones);
++}
++
++/** 같은 톤이 이어지는 구간을 하나의 조각으로 합쳐, 그리기 비용을 줄인다 */
++function coalesce(text: string, tones: Array<LogTone | undefined>): LogToken[] {
++  const tokens: LogToken[] = [];
++  let start = 0;
++  for (let index = 1; index <= text.length; index++) {
++    if (index === text.length || tones[index] !== tones[start]) {
++      const tone = tones[start];
++      tokens.push(tone ? { content: text.slice(start, index), tone } : { content: text.slice(start, index) });
++      start = index;
++    }
++  }
++  return tokens;
++}

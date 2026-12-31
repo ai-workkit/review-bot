@@ -1,0 +1,565 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5142c5d..4fc605f 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -4,6 +4,7 @@
+ 
+ ## [아직 릴리스하지 않음]
+ 
++- 창·탭 동작(Ghostty): `close_window`·`close_all_windows`(닫기 확인을 거침), `goto_window:previous|next`, `move_tab:N`(끝을 넘으면 돌아감), `move_tab_to_new_window`(탭이 하나면 아무것도 안 함), `reset_window_size`, `toggle_window_decorations`, `toggle_visibility`(macOS)와 팔레트 항목을 더했습니다. 기본 동작은 그대로입니다. 판단 부분(돌아가기·창 고르기·크기·숨김 계획)과 해석은 테스트로 확인했고, 실제 창에서는 아직 보지 않았습니다. `close_all_windows`는 Ghostty 문서가 효과 없다고 한 동작이지만 b-terminal은 닫습니다. #206
+ - 화면·찾기 동작 6개(Ghostty 키 묶음): `reset`(VT의 RIS), `scroll_to_row:N`(스크롤백 맨 위가 0), `scroll_to_selection`, `search:글`(빈 글이면 찾기만 취소, 막대는 둠), `search_selection`, `set_font_size:N`(6~72pt). `cursor_key`는 Ghostty처럼 설정에 쓸 수 없다고 경고합니다. 기본 묶음은 그대로입니다. 판단·해석은 테스트로 확인했고 실제 창에서는 보지 않았습니다. #208
+ - 키 묶음 동작 `check_for_updates`, `inspector:toggle|show|hide`, `show_gtk_inspector`, `show_on_screen_keyboard`, `toggle_tab_overview`, `toggle_secure_input`, `crash:main|io|render`를 `keybind`에 써도 경고가 나지 않습니다(받기만 하고 키를 먹으며 하는 일은 없음. 이유는 docs/configuration.md). 명령줄 `--config-default-files=false`를 더해 기본 설정 파일(b-terminal·Ghostty)을 읽지 않고 `--config-file`만 읽습니다. 기본 동작은 그대로이고, 판단·해석은 테스트로 확인했으나 실제 창에서는 보지 않았습니다. #211
+ - 제목 동작(Ghostty): `prompt_tab_title`·`prompt_window_title`(입력 막대로 묻기), `set_tab_title:글`·`set_window_title:글`(빈 글이면 덮어쓴 제목을 지움), `copy_title_to_clipboard`(지금 칸의 터미널 제목을 복사, 제목이 비면 하지 않음). 제목은 제어 문자를 지우고 200자로 자릅니다. 순서는 탭 줄·탭: 탭 제목 → 칸 제목(사람이 붙인 것 → 프로그램이 정한 것), 창 제목: 설정 `title` → 창 제목 → 지금 탭 제목. 메뉴 "셸"에 탭·창 제목 항목과 팔레트 항목을 더했습니다. 판단은 테스트로 확인했고 실제 창에서는 보지 않았습니다 #207
+diff --git a/crates/bt-app/src/app.rs b/crates/bt-app/src/app.rs
+index 23a520c..35be1a4 100644
+--- a/crates/bt-app/src/app.rs
++++ b/crates/bt-app/src/app.rs
+@@ -41,6 +41,8 @@ fn command_result(rec: &bt_term::CommandRecord) -> bt_core::proto::CommandResult
+ }
+ 
+ /// 알림 띠가 보이는 시간
++/// 새 창의 기본 안쪽 크기(논리 점). `window-width`·`window-height`가 없을 때(`reset_window_size`도 이 크기로 되돌린다)
++const DEFAULT_WINDOW_LOGICAL: (f64, f64) = (1000.0, 680.0);
+ const TOAST_FOR: Duration = Duration::from_millis(2500);
+ /// 스크롤한 뒤 스크롤 막대를 보이는 시간
+ const SCROLLBAR_FOR: Duration = Duration::from_millis(1200);
+@@ -284,6 +286,8 @@ enum Pending {
+     /// 이 칸이 든 탭
+     CloseTab(u64),
+     CloseWindow,
++    /// 모든 창(`close_all_windows`, #206)
++    CloseAllWindows,
+     Quit,
+     /// 줄바꿈이 든 붙여넣기(#109): 이 칸에 이 글을
+     Paste {
+@@ -529,6 +533,8 @@ struct Gfx {
+ 
+ /// 창 하나의 상태(#36). 칸(셸)은 모든 창이 App에서 함께 든다
+ struct Win {
++    /// 창을 만든 차례(`goto_window`가 이 차례로 돈다, #206). 바꿔 끼워도 변하지 않는다
++    serial: u64,
+     gfx: Option<Gfx>,
+     /// 항상 위에 띄우는 중(`toggle_window_float_on_top`, #148)
+     float_on_top: bool,
+@@ -584,7 +590,9 @@ struct Win {
+ 
+ impl Win {
+     fn new() -> Self {
++        static NEXT_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+         Self {
++            serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
+             gfx: None,
+             float_on_top: false,
+             tabs: Vec::new(),
+@@ -1541,7 +1549,7 @@ impl App {
+                 .map(|gi| self.w.tabs[gi].layout.leaves())
+                 .unwrap_or_default(),
+             Pending::CloseWindow => self.w.tabs.iter().flat_map(|g| g.layout.leaves()).collect(),
+-            Pending::Quit => self.panes.iter().map(|p| p.id).collect(),
++            Pending::CloseAllWindows | Pending::Quit => self.panes.iter().map(|p| p.id).collect(),
+             // 붙여넣기는 묻기로 정한 뒤에 ask로 온다
+             Pending::Paste { .. } => Vec::new(),
+         };
+@@ -1574,6 +1582,10 @@ impl App {
+                 format!("이 창에서 프로그램이 도는 칸이 {n}개 있습니다. 창을 닫을까요?"),
+                 "닫기",
+             ),
++            Pending::CloseAllWindows => (
++                format!("프로그램이 도는 칸이 {n}개 있습니다. 모든 창을 닫을까요?"),
++                "닫기",
++            ),
+             Pending::Quit => (format!("프로그램이 도는 칸이 {n}개 있습니다. 끝낼까요?"), "끝내기"),
+             Pending::Paste { .. } => return,
+         };
+@@ -1672,6 +1684,12 @@ impl App {
+                 }
+             }
+             Pending::CloseWindow => self.close_current_window(event_loop),
++            // 마지막 창이 닫히면 앱을 끝낼지는 quit-after-last-window-closed가 정한다(#178)
++            Pending::CloseAllWindows => {
++                while !self.windowless() {
++                    self.close_current_window(event_loop);
++                }
++            }
+             // 끌 때 창 상태는 exiting에서 적는다
+             Pending::Quit => event_loop.exit(),
+             Pending::Paste { pane, text } => self.paste_into(pane, &text),
+@@ -2474,6 +2492,14 @@ impl App {
+                 }
+             }
+             Action::Quit => self.request(Pending::Quit, event_loop),
++            Action::CloseWindow => self.request(Pending::CloseWindow, event_loop),
++            Action::CloseAllWindows => self.request(Pending::CloseAllWindows, event_loop),
++            Action::GotoWindow(delta) => self.goto_window(delta),
++            Action::MoveTab(delta) => self.move_tab(delta),
++            Action::MoveTabToNewWindow => self.move_tab_to_new_window(event_loop),
++            Action::ResetWindowSize => self.reset_window_size(),
++            Action::ToggleWindowDecorations => self.toggle_window_decorations(),
++            Action::ToggleVisibility => self.toggle_visibility(),
+             Action::WriteFile(source, then) => self.write_file(source, then),
+             Action::AdjustSelection(adj) => {
+                 if let Some(t) = self.active_pane() {
+@@ -2833,7 +2859,7 @@ impl App {
+         );
+         let attrs = Window::default_attributes()
+             .with_title("b-terminal")
+-            .with_inner_size(LogicalSize::new(1000.0, 680.0))
++            .with_inner_size(LogicalSize::new(DEFAULT_WINDOW_LOGICAL.0, DEFAULT_WINDOW_LOGICAL.1))
+             .with_min_inner_size(LogicalSize::new(320.0, 200.0))
+             .with_transparent(transparent)
+             .with_decorations(look.decorations)
+@@ -2992,14 +3018,150 @@ impl App {
+         if let (Some(f), Some(g)) = (&self.fonts, &self.w.gfx) {
+             if let (Some(cols), Some(rows)) = (self.config.window_width, self.config.window_height) {
+                 let m = f.metrics();
+-                let px = |pt: f32| (pt as f64 * self.scale).round() as u32;
+-                let w = m.width * cols as u32 + px(self.config.padding_x.0) + px(self.config.padding_x.1);
+-                let h = m.height * rows as u32 + px(self.config.padding_y.0) + px(self.config.padding_y.1);
++                let (w, h) = self.window_inner_for(Some((cols as u32, rows as u32)), (m.width, m.height));
+                 let _ = g.window.request_inner_size(PhysicalSize::new(w, h));
+             }
+         }
+     }
+ 
++    /// 새 창이 만들어질 안쪽 크기(물리 픽셀): `window-width`·`window-height`(칸)가 있으면 그것, 없으면 기본(#206)
++    fn window_inner_for(&self, cells: Option<(u32, u32)>, cell: (u32, u32)) -> (u32, u32) {
++        let px = |pt: f32| (pt as f64 * self.scale).round() as u32;
++        crate::winact::window_inner_px(
++            cells,
++            cell,
++            (
++                px(self.config.padding_x.0) + px(self.config.padding_x.1),
++                px(self.config.padding_y.0) + px(self.config.padding_y.1),
++            ),
++            self.scale,
++            DEFAULT_WINDOW_LOGICAL,
++        )
++    }
++
++    /// `reset_window_size`: 창을 새 창이 만들어질 크기로 되돌린다. 전체 화면이면 하지 않는다(Ghostty). 최대화는 풀고 되돌린다
++    fn reset_window_size(&mut self) {
++        let Some(f) = &self.fonts else { return };
++        let m = f.metrics();
++        let cells = match (self.config.window_width, self.config.window_height) {
++            (Some(c), Some(r)) => Some((c as u32, r as u32)),
++            _ => None,
++        };
++        let (w, h) = self.window_inner_for(cells, (m.width, m.height));
++        let Some(g) = &self.w.gfx else { return };
++        if window_is_fullscreen(&g.window) {
++            return;
++        }
++        if g.window.is_maximized() {
++            g.window.set_maximized(false);
++        }
++        let _ = g.window.request_inner_size(PhysicalSize::new(w, h));
++    }
++
++    /// `toggle_window_decorations`: 지금 창의 제목 막대·테두리를 켜고 끈다. 위쪽 비움 높이는 `top_inset`이
++    /// 창의 지금 꾸밈 상태(`is_decorated`)에서 그때그때 구하므로 격자만 다시 맞춘다. 퀵 창은 늘 꾸밈이 없다
++    fn toggle_window_decorations(&mut self) {
++        if self.w.quick {
++            return;
++        }
++        let Some(g) = &self.w.gfx else { return };
++        g.window.set_decorations(!g.window.is_decorated());
++        self.resize_all();
++    }
++
++    /// `goto_window`: 만든 차례로 앞·뒤 창에 포커스를 준다(퀵 창은 건너뛴다). 포커스 사건이 오면 그 창이 지금 창이 된다
++    fn goto_window(&mut self, delta: isize) {
++        let serials: Vec<u64> = std::iter::once(&self.w)
++            .chain(&self.others)
++            .filter(|w| w.gfx.is_some() && !w.quick)
++            .map(|w| w.serial)
++            .collect();
++        let Some(target) = crate::winact::pick_window(&serials, self.w.serial, delta) else {
++            return;
++        };
++        let win = std::iter::once(&self.w)
++            .chain(&self.others)
++            .find(|w| w.serial == target);
++        if let Some(g) = win.and_then(|w| w.gfx.as_ref()) {
++            g.window.focus_window();
++        }
++    }
++
++    /// `move_tab`: 지금 탭을 `delta`만큼 옮기고 끝을 넘으면 돌아간다
++    fn move_tab(&mut self, delta: isize) {
++        let len = self.w.tabs.len();
++        let from = self.w.active;
++        let to = crate::winact::wrap_index(from, len, delta);
++        if len < 2 || from >= len || to == from {
++            return;
++        }
++        let tab = self.w.tabs.remove(from);
++        self.w.tabs.insert(to, tab);
++        self.w.active = to;
++        self.request_redraw();
++    }
++
++    /// `move_tab_to_new_window`: 지금 탭을 새 창으로 떼어 낸다. 탭이 하나뿐이면 아무것도 하지 않는다
++    /// (AppKit의 "탭을 새 창으로 이동"도 탭이 하나면 꺼져 있다). 칸(셸)은 App이 들고 있어 탭 묶음만 옮긴다
++    fn move_tab_to_new_window(&mut self, event_loop: &ActiveEventLoop) {
++        if self.w.quick || !crate::winact::can_detach_tab(self.w.tabs.len()) || self.w.active >= self.w.tabs.len() {
++            return;
++        }
++        let Some(gfx) = self.create_gfx_with(event_loop, false) else {
++            self.toast("새 창을 만들지 못했습니다".into());
++            return;
++        };
++        let moved = self.w.tabs.remove(self.w.active);
++        if self.w.active >= self.w.tabs.len() {
++            self.w.active = self.w.tabs.len() - 1;
++        }
++        // 찾기·제목 입력 막대는 옮긴 칸에 붙어 있었다. 남는 창에서 닫는다
++        let leaves = moved.layout.leaves();
++        if self.w.search.as_ref().is_some_and(|s| leaves.contains(&s.pane)) {
++            self.end_search();
++        }
++        // 칸·탭 제목 막대만 옮긴 칸에 매인다. 창 제목 막대는 남는 창의 것이다
++        if self.w.title_prompt.as_ref().is_some_and(|(target, _)| match target {
++            TitleTarget::Surface(p) | TitleTarget::Tab(p) => leaves.contains(p),
++            TitleTarget::Window => false,
++        }) {
++            self.w.title_prompt = None;
++        }
++        let id = gfx.window.id();
++        let mut win = Win::new();
++        win.focused = gfx.window.has_focus();
++        win.gfx = Some(gfx);
++        win.tabs.push(moved);
++        let mut old = std::mem::replace(&mut self.w, win);
++        old.focused = false;
++        self.others.push(old);
++        self.quit_deadline = None;
++        self.last_focused = Some(id);
++        self.apply_initial_size();
++        // 남은 창은 탭이 줄어(탭 줄이 사라질 수 있다) 격자를 다시 맞춘다
++        self.for_each_window(|app| app.resize_all());
++        self.clear_visible_unread();
++    }
++
++    /// `toggle_visibility`(macOS): 앱의 모든 창을 숨기고 보인다. 보고 있는 칸이 전체 화면이면 하지 않는다.
++    /// 다시 보일 때 앱을 앞으로 가져온다(`unhide:`가 한다고 문서에 있으나 실제 창에서는 아직 확인하지 않았다)
++    fn toggle_visibility(&mut self) {
++        #[cfg(target_os = "macos")]
++        {
++            use crate::winact::Visibility;
++            let Some(mtm) = objc2::MainThreadMarker::new() else {
++                return;
++            };
++            let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
++            let fullscreen = self.w.gfx.as_ref().is_some_and(|g| window_is_fullscreen(&g.window));
++            match crate::winact::visibility_plan(app.isHidden(), fullscreen) {
++                Some(Visibility::Hide) => app.hide(None),
++                Some(Visibility::Show) => app.unhide(None),
++                None => {}
++            }
++        }
++    }
++
+     /// 설정의 maximize·fullscreen을 지금 창에 적용한다(#148). 퀵 창과 되살린 창에는 부르지 않는다.
+     /// `first`면 window-position-x·y도 적용한다(첫 창만)
+     fn apply_start_window(&self, event_loop: &ActiveEventLoop, first: bool) {
+diff --git a/crates/bt-app/src/keymap.rs b/crates/bt-app/src/keymap.rs
+index 48b8842..45440e8 100644
+--- a/crates/bt-app/src/keymap.rs
++++ b/crates/bt-app/src/keymap.rs
+@@ -120,6 +120,22 @@ pub enum Action {
+     SearchSelection,
+     /// 글자 크기를 그 값(pt)으로(Ghostty `set_font_size:N`)
+     SetFontSize(f32),
++    /// 지금 창을 닫는다. 닫기 확인을 거친다(Ghostty `close_window`, #206)
++    CloseWindow,
++    /// 모든 창을 닫는다. 닫기 확인을 거친다(Ghostty `close_all_windows`, #206)
++    CloseAllWindows,
++    /// 앞(-1)·뒤(+1) 창에 포커스(Ghostty `goto_window`)
++    GotoWindow(isize),
++    /// 지금 탭을 상대 위치로 옮긴다. 끝을 넘으면 돌아간다(Ghostty `move_tab`)
++    MoveTab(isize),
++    /// 지금 탭을 새 창으로 떼어 낸다(Ghostty `move_tab_to_new_window`)
++    MoveTabToNewWindow,
++    /// 창을 새 창이 만들어질 크기로 되돌린다(Ghostty `reset_window_size`)
++    ResetWindowSize,
++    /// 지금 창의 꾸밈(제목 막대·테두리)을 켜고 끈다(Ghostty `toggle_window_decorations`)
++    ToggleWindowDecorations,
++    /// 모든 창을 숨기고 보인다(Ghostty `toggle_visibility`, macOS만)
++    ToggleVisibility,
+ }
+ 
+ /// 파일로 쓸 글
+@@ -399,6 +415,21 @@ pub fn parse_action(s: &str) -> Result<Option<Action>, String> {
+         ),
+         // Ghostty도 이 동작은 설정에 쓸 수 없다(Binding.zig: "Cursor keys can't be set currently")
+         "cursor_key" => return Err("cursor_key는 Ghostty처럼 설정에 쓸 수 없는 동작입니다".into()),
++        "close_window" => Action::CloseWindow,
++        "close_all_windows" => Action::CloseAllWindows,
++        "goto_window" => Action::GotoWindow(match arg.map(str::trim) {
++            Some("next") => 1,
++            Some("previous") => -1,
++            _ => return Err("goto_window:previous·next".into()),
++        }),
++        "move_tab" => Action::MoveTab(
++            arg.and_then(|a| a.trim().parse().ok())
++                .ok_or("move_tab:정수(양수면 오른쪽, 음수면 왼쪽)")?,
++        ),
++        "move_tab_to_new_window" => Action::MoveTabToNewWindow,
++        "reset_window_size" => Action::ResetWindowSize,
++        "toggle_window_decorations" => Action::ToggleWindowDecorations,
++        "toggle_visibility" => Action::ToggleVisibility,
+         other => return Err(format!("b-terminal에 없는 동작입니다: {other}")),
+     }))
+ }
+@@ -889,6 +920,42 @@ mod tests {
+         parse_trigger(s).unwrap()
+     }
+ 
++    #[test]
++    fn parses_window_and_tab_actions() {
++        assert_eq!(parse_action("close_window").unwrap(), Some(Action::CloseWindow));
++        assert_eq!(
++            parse_action("close_all_windows").unwrap(),
++            Some(Action::CloseAllWindows)
++        );
++        assert_eq!(parse_action("goto_window:next").unwrap(), Some(Action::GotoWindow(1)));
++        assert_eq!(
++            parse_action("goto_window:previous").unwrap(),
++            Some(Action::GotoWindow(-1))
++        );
++        assert!(parse_action("goto_window").is_err(), "인자가 필요하다");
++        assert!(parse_action("goto_window:left").is_err());
++        assert_eq!(parse_action("move_tab:1").unwrap(), Some(Action::MoveTab(1)));
++        assert_eq!(parse_action("move_tab:-2").unwrap(), Some(Action::MoveTab(-2)));
++        assert!(parse_action("move_tab").is_err(), "인자가 필요하다");
++        assert!(parse_action("move_tab:x").is_err());
++        assert_eq!(
++            parse_action("move_tab_to_new_window").unwrap(),
++            Some(Action::MoveTabToNewWindow)
++        );
++        assert_eq!(
++            parse_action("reset_window_size").unwrap(),
++            Some(Action::ResetWindowSize)
++        );
++        assert_eq!(
++            parse_action("toggle_window_decorations").unwrap(),
++            Some(Action::ToggleWindowDecorations)
++        );
++        assert_eq!(
++            parse_action("toggle_visibility").unwrap(),
++            Some(Action::ToggleVisibility)
++        );
++    }
++
+     #[test]
+     fn triggers_and_key_names() {
+         let t = trig("super+shift+T");
+@@ -1065,7 +1132,7 @@ mod tests {
+         );
+         assert!(parse_action("scroll_page_lines").is_err(), "줄 수가 있어야 한다");
+         assert!(parse_action("scroll_page_fractional:x").is_err());
+-        assert!(parse_action("toggle_window_decorations").is_err());
++        assert!(parse_action("no_such_action").is_err());
+         assert!(parse_action("goto_tab:0").is_err());
+     }
+ 
+diff --git a/crates/bt-app/src/main.rs b/crates/bt-app/src/main.rs
+index 478f8b1..46bd8ed 100644
+--- a/crates/bt-app/src/main.rs
++++ b/crates/bt-app/src/main.rs
+@@ -20,6 +20,7 @@ mod startup;
+ mod state;
+ mod tabbar;
+ mod undo;
++mod winact;
+ mod windeco;
+ 
+ use bt_term::SpawnOptions;
+diff --git a/crates/bt-app/src/palette.rs b/crates/bt-app/src/palette.rs
+index dca89ef..2bc416f 100644
+--- a/crates/bt-app/src/palette.rs
++++ b/crates/bt-app/src/palette.rs
+@@ -61,6 +61,14 @@ const ENTRIES: &[(&str, &str)] = &[
+     ("스크롤백을 파일로 열기", "write_scrollback_file:open"),
+     ("화면을 파일로 열기", "write_screen_file:open"),
+     ("스크롤백 파일 경로 복사", "write_scrollback_file:copy"),
++    ("창 닫기", "close_window"),
++    ("다음 창", "goto_window:next"),
++    ("앞 창", "goto_window:previous"),
++    ("탭을 새 창으로", "move_tab_to_new_window"),
++    ("탭을 오른쪽으로 옮기기", "move_tab:1"),
++    ("탭을 왼쪽으로 옮기기", "move_tab:-1"),
++    ("창 크기 처음대로", "reset_window_size"),
++    ("창 꾸밈 켜고 끄기", "toggle_window_decorations"),
+     ("b-terminal 종료", "quit"),
+ ];
+ 
+diff --git a/crates/bt-app/src/winact.rs b/crates/bt-app/src/winact.rs
+new file mode 100644
+index 0000000..d7129b0
+--- /dev/null
++++ b/crates/bt-app/src/winact.rs
+@@ -0,0 +1,145 @@
++//! 창·탭 동작(#206)의 판단 부분: `move_tab`, `goto_window`, `reset_window_size`, `toggle_visibility`.
++//! 창을 띄우지 않고 테스트하려고 순수 함수로 뺐다
++
++/// `len`칸 목록에서 `cur`에서 `delta`만큼 가고 끝을 넘으면 돌아간 자리(Ghostty `move_tab`의 "wrapped around cyclically")
++pub fn wrap_index(cur: usize, len: usize, delta: isize) -> usize {
++    if len == 0 {
++        return 0;
++    }
++    (cur as i128 + delta as i128).rem_euclid(len as i128) as usize
++}
++
++/// 탭을 새 창으로 떼어 낼 수 있는가. 탭이 하나뿐이면 떼어 낼 것이 없다(창이 그대로 남는다)
++pub fn can_detach_tab(tabs: usize) -> bool {
++    tabs >= 2
++}
++
++/// `goto_window`가 갈 창. `serials`는 창을 만든 차례 번호(순서가 뒤섞여 있어도 된다), `current`는 지금 창.
++/// 만든 차례대로 `delta`만큼 가고 끝에서 돌아간다. 갈 다른 창이 없으면 `None`
++pub fn pick_window(serials: &[u64], current: u64, delta: isize) -> Option<u64> {
++    let mut v: Vec<u64> = serials.to_vec();
++    v.sort_unstable();
++    v.dedup();
++    if v.iter().all(|&s| s == current) {
++        return None;
++    }
++    match v.iter().position(|&s| s == current) {
++        Some(i) => Some(v[wrap_index(i, v.len(), delta)]),
++        // 지금 창이 목록에 없으면(퀵 창 등) 다음은 처음, 앞은 마지막
++        None if delta >= 0 => v.first().copied(),
++        None => v.last().copied(),
++    }
++}
++
++/// `reset_window_size`가 만들 안쪽 크기(물리 픽셀). 설정의 `window-width`·`window-height`(칸)가 둘 다 있으면
++/// 칸 크기와 여백으로 구하고, 없으면 새 창의 기본 안쪽 크기(논리 `default_logical`)
++pub fn window_inner_px(
++    cells: Option<(u32, u32)>,
++    cell: (u32, u32),
++    pad: (u32, u32),
++    scale: f64,
++    default_logical: (f64, f64),
++) -> (u32, u32) {
++    match cells {
++        Some((cols, rows)) => (cell.0 * cols + pad.0, cell.1 * rows + pad.1),
++        None => (
++            (default_logical.0 * scale).round() as u32,
++            (default_logical.1 * scale).round() as u32,
++        ),
++    }
++}
++
++/// `toggle_visibility`가 할 일
++#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Visibility {
++    Hide,
++    Show,
++}
++
++/// 숨겨져 있으면 보이고, 보이면 숨긴다. 보고 있는 칸이 전체 화면이면 아무것도 하지 않는다(Ghostty 주석).
++/// 숨은 동안에는 보던 칸을 알 수 없으므로 전체 화면 검사는 숨기기 전에만 한다
++#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
++pub fn visibility_plan(app_hidden: bool, focused_fullscreen: bool) -> Option<Visibility> {
++    match (app_hidden, focused_fullscreen) {
++        (true, _) => Some(Visibility::Show),
++        (false, true) => None,
++        (false, false) => Some(Visibility::Hide),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn wrap_index_goes_around_both_ways() {
++        assert_eq!(wrap_index(0, 3, 1), 1);
++        assert_eq!(wrap_index(2, 3, 1), 0, "마지막에서 앞으로 한 칸이면 처음");
++        assert_eq!(wrap_index(0, 3, -1), 2, "처음에서 뒤로 한 칸이면 마지막");
++        assert_eq!(wrap_index(1, 3, 7), 2);
++        assert_eq!(wrap_index(1, 3, -7), 0);
++        assert_eq!(wrap_index(1, 3, 3), 1, "한 바퀴면 제자리");
++        assert_eq!(wrap_index(0, 0, 5), 0);
++        assert_eq!(wrap_index(0, 4, isize::MIN), 0, "아주 큰 값에도 넘치지 않는다");
++    }
++
++    #[test]
++    fn tab_detach_needs_two_tabs() {
++        assert!(!can_detach_tab(0));
++        assert!(!can_detach_tab(1));
++        assert!(can_detach_tab(2));
++    }
++
++    #[test]
++    fn pick_window_cycles_in_creation_order() {
++        // 바꿔 끼우기로 목록 순서가 뒤섞여도 만든 차례를 따른다
++        let order = [7, 3, 5];
++        assert_eq!(pick_window(&order, 3, 1), Some(5));
++        assert_eq!(pick_window(&order, 5, 1), Some(7));
++        assert_eq!(pick_window(&order, 7, 1), Some(3), "끝에서 돌아간다");
++        assert_eq!(pick_window(&order, 3, -1), Some(7));
++        assert_eq!(pick_window(&order, 5, -1), Some(3));
++    }
++
++    #[test]
++    fn pick_window_needs_another_window() {
++        assert_eq!(pick_window(&[4], 4, 1), None);
++        assert_eq!(pick_window(&[], 4, 1), None);
++        // 지금 창이 목록에 없으면(퀵 창) 처음·마지막으로
++        assert_eq!(pick_window(&[2, 9], 100, 1), Some(2));
++        assert_eq!(pick_window(&[2, 9], 100, -1), Some(9));
++    }
++
++    #[test]
++    fn window_inner_size_uses_cells_or_default() {
++        assert_eq!(
++            window_inner_px(Some((80, 24)), (10, 20), (8, 6), 2.0, (1000.0, 680.0)),
++            (808, 486)
++        );
++        assert_eq!(
++            window_inner_px(None, (10, 20), (8, 6), 2.0, (1000.0, 680.0)),
++            (2000, 1360)
++        );
++        assert_eq!(
++            window_inner_px(None, (10, 20), (8, 6), 1.0, (1000.0, 680.0)),
++            (1000, 680)
++        );
++    }
++
++    #[test]
++    fn visibility_toggles_and_skips_fullscreen() {
++        assert_eq!(visibility_plan(false, false), Some(Visibility::Hide));
++        assert_eq!(visibility_plan(true, false), Some(Visibility::Show));
++        assert_eq!(
++            visibility_plan(false, true),
++            None,
++            "전체 화면인 칸에서는 아무것도 하지 않는다"
++        );
++        assert_eq!(
++            visibility_plan(true, true),
++            Some(Visibility::Show),
++            "숨은 뒤에는 되살린다"
++        );
++    }
++}
+diff --git a/docs/configuration.md b/docs/configuration.md
+index befb5a7..8e474f0 100644
+--- a/docs/configuration.md
++++ b/docs/configuration.md
+@@ -267,6 +267,13 @@ keybind = ctrl+a>ctrl+a=text:\x01     # 앞 키 자체를 보내고 싶을 때
+ | `toggle_fullscreen` | 전체 화면 켜고 끄기 | `super+ctrl+f` |
+ | `toggle_maximize` | 지금 창 최대화 켜고 끄기(Ghostty와 같이 기본 키 없음) | (없음) |
+ | `toggle_window_float_on_top` | 지금 창을 다른 창 위에 항상 띄우기 켜고 끄기(Ghostty는 macOS만 구현) | (없음) |
++| `close_window` / `close_all_windows` | 지금 창 / 모든 창 닫기. 프로그램이 도는 칸이 있으면 `confirm-close-surface`에 따라 확인 막대로 묻습니다(`close_all_windows`는 Ghostty 문서가 "효과 없음, `all:close_window`를 쓰라"고 한 동작인데 b-terminal은 닫습니다) | (없음, 창 닫기 단추) |
++| `goto_window:previous` / `goto_window:next` | 창을 만든 차례대로 앞·뒤 창에 포커스(끝에서 돌아감, 퀵 터미널은 건너뜀) | (없음) |
++| `move_tab:N` | 지금 탭을 N칸 옮김(양수는 오른쪽, 음수는 왼쪽, 끝을 넘으면 돌아감) | (없음) |
++| `move_tab_to_new_window` | 지금 탭을 새 창으로 떼어 냄. 탭이 하나뿐이면 아무것도 하지 않습니다 | (없음) |
++| `reset_window_size` | 창을 새 창이 만들어질 크기(`window-width`·`window-height`, 없으면 기본)로 되돌림. 전체 화면에서는 하지 않고, 최대화는 풀고 되돌립니다 | (없음) |
++| `toggle_window_decorations` | 지금 창의 제목 막대·테두리 켜고 끄기(Ghostty는 Linux만 구현). 설정을 다시 읽으면 `window-decoration`으로 돌아갑니다 | (없음) |
++| `toggle_visibility` | 모든 창 숨기기 / 다시 보이기(macOS만). 보고 있는 칸이 전체 화면이면 아무것도 하지 않습니다 | (없음, 전역 단축키 `global:`와 함께 쓰는 동작) |
+ | `start_search` / `end_search` | 찾기 막대 열기 / 닫기. 막대에서 글을 치면 바로 찾고, Enter는 위로·Shift-Enter는 아래로, Esc로 닫습니다 | `super+f` / (Esc) |
+ | `navigate_search:next` / `navigate_search:previous` | 위(오래된 쪽) / 아래 맞은 곳으로 | `super+g` / `super+shift+g` |
+ | `toggle_command_palette` | 명령 팔레트 열기·닫기 | `super+shift+p` |

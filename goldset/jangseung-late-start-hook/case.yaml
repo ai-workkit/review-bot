@@ -1,0 +1,6 @@
+version: 1
+repository: ai-workkit/jangseung
+base_sha: f5c777c33a14fffbd3a1d3abd2b1998e40867472
+head_sha: cbd4ff9a733077616b16dbe4b4eb1097f2344326
+origin: history
+license: MIT

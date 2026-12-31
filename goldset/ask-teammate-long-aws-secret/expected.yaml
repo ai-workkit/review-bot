@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: secret-tail-left
+    path: crates/redact/src/shapes.rs
+    start_line: 454
+    end_line: 454
+    category: security
+    note: '답을 정확히 40자만 잡는다. 40자를 넘는 값은 앞 40자만 가려지고 나머지가 그대로 남는다. 고친 커밋 6b95bbbd0.'

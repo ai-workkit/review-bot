@@ -1,0 +1,6 @@
+version: 1
+repository: ai-workkit/kkaebi
+base_sha: 80836ae58795de5473e10425bf1dafa7c051ac4f
+head_sha: c6087f2db6966301abd02fc9c617445a8c7bb76c
+origin: history
+license: MIT

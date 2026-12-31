@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: failed-check-shown-as-passed
+    path: apps/studio/lib/server/agents-overview.ts
+    start_line: 345
+    end_line: 348
+    category: correctness
+    note: 'verify_result만 보고 상태를 정해, 선언 검사(workflow_check)가 실패한 실행도 passed로 보인다. 고친 커밋 238568d07.'

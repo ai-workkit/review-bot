@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: ended-tool-marked-running
+    path: apps/studio/lib/server/terminal-activity.ts
+    start_line: 197
+    end_line: 197
+    category: concurrency
+    note: '비동기 훅은 끝이 시작보다 먼저 닿을 수 있는데 시작 훅이 순서를 보지 않고 running을 true로 둔다. 이미 끝난 도구가 계속 도는 것으로 보인다. 고친 커밋 19abd8e97.'

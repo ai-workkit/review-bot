@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: trailer-trusted-from-any-author
+    path: packages/agent/src/checkpoints.ts
+    start_line: 609
+    end_line: 614
+    category: security
+    note: '커밋 작성자를 확인하지 않고 트레일러를 게이트 통과 기록으로 읽는다. 원격에 쓸 수 있는 사람이 트레일러를 적은 커밋이 통과한 체크포인트로 보인다. 고친 커밋 230c1868a.'

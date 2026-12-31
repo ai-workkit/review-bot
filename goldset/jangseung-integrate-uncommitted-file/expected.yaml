@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: reads-worktree-not-checkpoint
+    path: apps/studio/lib/server/task-plans.ts
+    start_line: 214
+    end_line: 214
+    category: correctness
+    note: 'changedFiles는 체크포인트에 커밋된 목록인데 내용은 작업 폴더의 지금 파일에서 읽는다. 재시작 뒤 통합하면 게이트를 통과하지 않은 내용이 들어갈 수 있다. 고친 커밋 60343e8d0.'

@@ -1,0 +1,15 @@
+version: 1
+approved_by: []
+findings:
+  - id: symlink-followed-on-host
+    path: packages/agent/src/next-static-shadow.ts
+    start_line: 116
+    end_line: 117
+    category: correctness
+    note: '심볼릭 링크를 폴더처럼 따라간다. 호스트와 컨테이너에서 링크가 가리키는 곳이 달라 겹침을 놓치거나 프로젝트 밖 폴더의 이름을 읽는다. 고친 커밋 2bebad680.'
+  - id: route-name-compared-raw
+    path: packages/agent/src/next-static-shadow.ts
+    start_line: 127
+    end_line: 128
+    category: correctness
+    note: '이름을 있는 그대로 견줘 라우터가 같은 주소로 보는 이름을 놓친다. %5Fnew 같은 인코딩을 풀지 않고, new.page.tsx는 마지막 확장자만 뗀다. 고친 커밋 2bebad680.'

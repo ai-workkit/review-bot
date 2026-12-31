@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: allowlist-uses-loose-names
+    path: packages/agent/src/policy.ts
+    start_line: 131
+    end_line: 137
+    category: security
+    note: '거부 목록에 맞춘 넓은 이름 비교(대소문자 접기, 점 접두사)를 쓰기 허용 범위 판정에도 쓴다. 대소문자를 구분하는 볼륨에서 이름만 다른 폴더가 범위 안으로 판정된다. 고친 커밋 9f55d5eb8.'

@@ -1,0 +1,697 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 29596b13..754103b7 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -90,6 +90,8 @@
+ - 요구사항을 GitHub·Gitea 이슈로 발행하면 이슈 본문의 관리형 영역 헤더(`rev=`)와 `docs/requirements.md`의 "개정"이 서로 다른 숫자로 보이던 것을 고칩니다(예: 이슈는 rev=2인데 파일은 개정 4). 이슈 헤더의 번호를 더는 "몇 번째로 발행했나"로 따로 세지 않고, 파일의 개정 번호를 그대로 씁니다.
+ - 테스트 탭 "테스트 추가" 프리필에 요구사항 id·제목만 있어 무엇을 테스트해야 하는지 다시 요구사항 탭을 열어 봐야 하던 것을 고칩니다. 이제 EARS 문장·인수 조건·시나리오(있으면 R7.1 같은 id까지)를 함께 채웁니다.
+ - `gh` CLI로 로그인한 개인 PC에서도 저장소 바에 "PR 작성 페이지" 링크만 보이고 "올리고 PR 만들기"가 뜨지 않던 것을 고칩니다. PR 생성도 요구사항 이슈 발행과 같은 방식으로 토큰을 찾습니다(환경 변수 → 개인 PC 모드의 `gh` 로그인). "올리기 전 점검" 탭에서도 점검표 바로 아래에 같은 "브랜치 올리기"·"올리고 PR 만들기" 버튼이 생겼고, 거기서 만든 PR 본문에는 "올리기 전 점검 N/M 통과" 요약과 항목별 상태, 발행된 요구사항 추적 이슈 참조(`관련: #n`)가 함께 실립니다(ADR-107).
++- 로컬 폴더 모드에서 main을 받은(`git pull`) 뒤 b-studio를 켜면 새로 생긴 의존성 때문에 "Module not found" 오류 화면이 뜨던 것을 고칩니다. `studio launch`가 띄우기 전에 pnpm-lock.yaml이 마지막 설치 때와 달라졌는지 확인해 다르면 먼저 `pnpm install`을 돌리고(실패하면 서버를 띄우지 않습니다), 데스크톱 로딩 화면에 그 진행을 보여줍니다(ADR-108).
++- 로컬 `next dev`가 떠 있는 동안 저장소 코드가 바뀌면(다른 터미널에서 git pull) 이미 만든 세션이 옛 클래스 그대로 남아 "commitPaths is not a function" 같은 오류로 죽던 것을 알아챌 길이 없던 것을 고칩니다. 이제 화면 위에 "b-studio 코드가 바뀌었습니다(옛 커밋→새 커밋). 진행 중인 작업이 끝나면 앱을 다시 시작하세요" 배너가 뜹니다(창이 포커스를 받을 때만 확인합니다, 운영 빌드에서는 뜨지 않습니다, ADR-108).
+ 
+ ## [0.3.0] - 2026-10-01
+ 
+diff --git a/apps/cli/src/commands/launch.test.ts b/apps/cli/src/commands/launch.test.ts
+index 02ce71e0..6fa4a2fa 100644
+--- a/apps/cli/src/commands/launch.test.ts
++++ b/apps/cli/src/commands/launch.test.ts
+@@ -21,16 +21,27 @@ interface Harness {
+   spawns: Array<{ command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; logPath: string }>;
+   opens: string[];
+   killed: Array<{ pid: number; signal: NodeJS.Signals }>;
++  markerWrites: string[];
+ }
+ 
+ function harness(
+-  options: { probe?: ProbeResult[]; exec?: ExecResult[]; platform?: NodeJS.Platform; alivePids?: number[] } = {},
++  options: {
++    probe?: ProbeResult[];
++    exec?: ExecResult[];
++    platform?: NodeJS.Platform;
++    alivePids?: number[];
++    /** 지금 pnpm-lock.yaml 해시. 생략하면 undefined(실제 저장소가 아닌 테스트에서는 의존성 확인을 건너뛴다) */
++    lockHash?: string;
++    /** 마지막 설치 표지에 적혀 있던 해시 */
++    installMarker?: string;
++  } = {},
+ ): Harness {
+   const probes: string[] = [];
+   const execs: Harness['execs'] = [];
+   const spawns: Harness['spawns'] = [];
+   const opens: string[] = [];
+   const killed: Array<{ pid: number; signal: NodeJS.Signals }> = [];
++  const markerWrites: string[] = [];
+   const alive = new Set(options.alivePids ?? []);
+   const probeQueue = [...(options.probe ?? [])];
+   const execQueue = [...(options.exec ?? [])];
+@@ -60,10 +71,15 @@ function harness(
+       alive.delete(pid);
+       killed.push({ pid, signal });
+     },
++    lockfileHash: async () => options.lockHash,
++    readInstallMarker: async () => options.installMarker,
++    writeInstallMarker: async (hash) => {
++      markerWrites.push(hash);
++    },
+     readyTimeoutMs: 3,
+     readyIntervalMs: 1,
+   };
+-  return { deps, probes, execs, spawns, opens, killed };
++  return { deps, probes, execs, spawns, opens, killed, markerWrites };
+ }
+ 
+ const OK: ExecResult = { code: 0, stdout: '', stderr: '' };
+@@ -204,6 +220,57 @@ describe('runLaunch', () => {
+   });
+ });
+ 
++describe('runLaunch: 의존성(pnpm-lock.yaml이 바뀌면 띄우기 전에 pnpm install)', () => {
++  it('지금 해시가 마지막 설치 표지와 다르면 pnpm install을 먼저 하고 표지를 갱신한다', async () => {
++    const h = harness({ probe: [down, up], exec: [OK, { code: 0, stdout: 'installed', stderr: '' }], lockHash: 'abc', installMarker: 'old' });
++    vi.spyOn(console, 'log').mockImplementation(() => {});
++
++    expect(await runLaunch({ mode: 'local', port: 3000, open: false }, h.deps)).toBe(0);
++    expect(h.execs.map((entry) => `${entry.command} ${entry.args.join(' ')}`)).toEqual(['docker info', 'pnpm install --frozen-lockfile --prefer-offline']);
++    expect(h.markerWrites).toEqual(['abc']);
++    expect(h.spawns).toHaveLength(1);
++  });
++
++  it('표지에 적힌 적이 없어도(첫 설치) pnpm install을 한다', async () => {
++    const h = harness({ probe: [down, up], exec: [OK, OK], lockHash: 'abc' });
++    vi.spyOn(console, 'log').mockImplementation(() => {});
++
++    expect(await runLaunch({ mode: 'local', port: 3000, open: false }, h.deps)).toBe(0);
++    expect(h.execs.map((entry) => entry.command)).toEqual(['docker', 'pnpm']);
++    expect(h.markerWrites).toEqual(['abc']);
++  });
++
++  it('지금 해시가 표지와 같으면 설치를 건너뛴다', async () => {
++    const h = harness({ probe: [down, up], exec: [OK], lockHash: 'abc', installMarker: 'abc' });
++    vi.spyOn(console, 'log').mockImplementation(() => {});
++
++    expect(await runLaunch({ mode: 'local', port: 3000, open: false }, h.deps)).toBe(0);
++    expect(h.execs.map((entry) => entry.command)).toEqual(['docker']);
++    expect(h.markerWrites).toEqual([]);
++    expect(h.spawns).toHaveLength(1);
++  });
++
++  it('pnpm-lock.yaml 해시를 읽지 못하면(테스트의 가짜 저장소 등) 의존성 확인을 건너뛴다', async () => {
++    const h = harness({ probe: [down, up], exec: [OK] });
++    vi.spyOn(console, 'log').mockImplementation(() => {});
++
++    expect(await runLaunch({ mode: 'local', port: 3000, open: false }, h.deps)).toBe(0);
++    expect(h.execs.map((entry) => entry.command)).toEqual(['docker']);
++    expect(h.markerWrites).toEqual([]);
++  });
++
++  it('pnpm install이 실패하면 서버를 띄우지 않고 종료 코드 1', async () => {
++    const h = harness({ probe: [down], exec: [OK, { code: 1, stdout: '', stderr: 'network error' }], lockHash: 'abc', installMarker: 'old' });
++    vi.spyOn(console, 'log').mockImplementation(() => {});
++    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
++
++    expect(await runLaunch({ mode: 'local', port: 3000, open: false }, h.deps)).toBe(1);
++    expect(h.spawns).toEqual([]);
++    expect(h.markerWrites).toEqual([]);
++    expect(error.mock.calls.flat().join('\n')).toContain('pnpm install이 실패했습니다');
++  });
++});
++
+ describe('runLaunch: 스테일한 중첩 라우트(데스크톱 셸이 오래된 라우트 표를 잡아내는 확인)', () => {
+   it('최상위 라우트는 응답하지만 중첩 라우트가 스테일하면 기존 서버를 죽이고 새로 띄운다', async () => {
+     await writeFile(path.join(dir, 'studio.pid'), JSON.stringify({ pid: 555, port: 3000, mode: 'demo' }));
+diff --git a/apps/cli/src/commands/launch.ts b/apps/cli/src/commands/launch.ts
+index 7dc58d69..f7254f7c 100644
+--- a/apps/cli/src/commands/launch.ts
++++ b/apps/cli/src/commands/launch.ts
+@@ -1,4 +1,5 @@
+ import { execFile, spawn as spawnProcess } from 'node:child_process';
++import { createHash } from 'node:crypto';
+ import { closeSync, openSync } from 'node:fs';
+ import { mkdir, readFile, writeFile } from 'node:fs/promises';
+ import { homedir } from 'node:os';
+@@ -67,6 +68,15 @@ export interface LaunchDeps {
+   isAlive: (pid: number) => boolean;
+   /** 분리해 띄운 프로세스 그룹에 신호를 보낸다(`studio stop`과 같은 방식) */
+   killGroup: (pid: number, signal: NodeJS.Signals) => void;
++  /**
++   * 지금 pnpm-lock.yaml의 해시. 읽을 수 없으면(예: 테스트의 가짜 repoRoot) undefined를 돌려주고,
++   * 그러면 의존성 확인 단계를 건너뛴다 — 실제 저장소에는 항상 pnpm-lock.yaml이 있다
++   */
++  lockfileHash: () => Promise<string | undefined>;
++  /** 마지막으로 `pnpm install`을 성공시킨 시점의 lockfileHash. 적힌 적 없으면 undefined */
++  readInstallMarker: () => Promise<string | undefined>;
++  /** `pnpm install`이 성공한 뒤 지금 해시를 적어 둔다(다음 launch가 다시 설치하지 않게) */
++  writeInstallMarker: (hash: string) => Promise<void>;
+   readyTimeoutMs?: number;
+   readyIntervalMs?: number;
+ }
+@@ -183,14 +193,30 @@ export async function runLaunch(options: LaunchOptions, deps: LaunchDeps): Promi
+     }
+   }
+ 
+-  // 3. 띄우기 — 부모가 끝나도 살아 있게 분리하고, 로그·PID를 남긴다
++  // 3. 의존성 — pnpm-lock.yaml이 마지막으로 설치를 끝냈을 때와 달라졌으면 먼저 설치한다.
++  // git pull로 새 의존성이 들어와도 아무도 pnpm install을 불러 주지 않아서, 안 그러면 Next.js가
++  // "Module not found" 오류 화면을 띄운 채로 서버가 뜬다
++  const lockHash = await deps.lockfileHash();
++  if (lockHash !== undefined && lockHash !== (await deps.readInstallMarker())) {
++    info('pnpm-lock.yaml이 바뀌어 의존성을 설치합니다… (pnpm install)');
++    const install = await deps.exec('pnpm', ['install', '--frozen-lockfile', '--prefer-offline']);
++    if (install.stdout.trim()) info(install.stdout.trimEnd());
++    if (install.stderr.trim()) console.error(install.stderr.trimEnd());
++    if (install.code !== 0) {
++      console.error('pnpm install이 실패했습니다. 깨진 서버를 띄우지 않고 멈춥니다. 위 출력을 확인하세요.');
++      return 1;
++    }
++    await deps.writeInstallMarker(lockHash);
++  }
++
++  // 4. 띄우기 — 부모가 끝나도 살아 있게 분리하고, 로그·PID를 남긴다
+   await mkdir(path.dirname(deps.paths.pid), { recursive: true });
+   const env = { ...deps.env, B_STUDIO_MODE: envMode };
+   const child = deps.spawn('pnpm', launchArgs(options.port), { cwd: deps.repoRoot, env, logPath: deps.paths.log });
+   await writeFile(deps.paths.pid, `${JSON.stringify({ pid: child.pid, port: options.port, mode: options.mode }, null, 2)}\n`, { mode: 0o600 });
+   info(`스튜디오를 시작합니다 (모드 ${options.mode}, 포트 ${options.port}, 로그 ${deps.paths.log})`);
+ 
+-  // 4. 준비 확인 — 최대 90초, 1초 간격
++  // 5. 준비 확인 — 최대 90초, 1초 간격
+   const timeoutMs = deps.readyTimeoutMs ?? READY_TIMEOUT_MS;
+   const intervalMs = deps.readyIntervalMs ?? READY_INTERVAL_MS;
+   const ready = await waitForReady(deps, url, timeoutMs, intervalMs);
+@@ -201,7 +227,7 @@ export async function runLaunch(options: LaunchOptions, deps: LaunchDeps): Promi
+     return 1;
+   }
+ 
+-  // 5. 열기 / JSON 한 줄
++  // 6. 열기 / JSON 한 줄
+   if (json) {
+     console.log(launchResultJson({ url: origin, port: options.port, mode: envMode, pid: child.pid ?? null, started: true }));
+     return 0;
+@@ -277,6 +303,28 @@ function realSpawn(command: string, args: readonly string[], { cwd, env, logPath
+   }
+ }
+ 
++/** 저장소 루트의 pnpm-lock.yaml 해시. 파일이 없으면(가짜 repoRoot 등) undefined */
++async function realLockfileHash(repoRoot: string): Promise<string | undefined> {
++  try {
++    const content = await readFile(path.join(repoRoot, 'pnpm-lock.yaml'));
++    return createHash('sha256').update(content).digest('hex');
++  } catch {
++    return undefined;
++  }
++}
++
++/** 마지막 설치 표지 파일. 없으면(한 번도 설치한 적 없음) undefined */
++async function realReadInstallMarker(file: string): Promise<string | undefined> {
++  const raw = await readFile(file, 'utf8').catch(() => undefined);
++  const trimmed = raw?.trim();
++  return trimmed || undefined;
++}
++
++async function realWriteInstallMarker(file: string, hash: string): Promise<void> {
++  await mkdir(path.dirname(file), { recursive: true });
++  await writeFile(file, `${hash}\n`, { mode: 0o600 });
++}
++
+ function realOpen(platform: NodeJS.Platform) {
+   const command = platform === 'darwin' ? 'open' : 'xdg-open';
+   return (url: string): Promise<void> =>
+@@ -288,16 +336,21 @@ function realOpen(platform: NodeJS.Platform) {
+ /** 실제 환경에서 도는 launch deps */
+ export function createLaunchDeps(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): LaunchDeps {
+   const launchDir = path.join(env.HOME ?? homedir(), '.cache', 'b-studio', 'launch');
++  const repoRoot = path.resolve(import.meta.dirname, '../../../..');
++  const installMarker = path.join(launchDir, 'install.hash');
+   return {
+     platform,
+     env,
+-    repoRoot: path.resolve(import.meta.dirname, '../../../..'),
++    repoRoot,
+     paths: { log: path.join(launchDir, 'studio.log'), pid: path.join(launchDir, 'studio.pid') },
+     probe: realProbe,
+     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+     exec: realExec,
+     spawn: realSpawn,
+     open: realOpen(platform),
++    lockfileHash: () => realLockfileHash(repoRoot),
++    readInstallMarker: () => realReadInstallMarker(installMarker),
++    writeInstallMarker: (hash) => realWriteInstallMarker(installMarker, hash),
+     // `studio stop`과 같은 방식: 살아 있는지는 신호 0으로, 죽이기는 프로세스 그룹(-pid)으로
+     isAlive: (pid) => {
+       try {
+diff --git a/apps/studio/app/api/dev-status/route.test.ts b/apps/studio/app/api/dev-status/route.test.ts
+new file mode 100644
+index 00000000..94698f6c
+--- /dev/null
++++ b/apps/studio/app/api/dev-status/route.test.ts
+@@ -0,0 +1,27 @@
++import { describe, expect, it, vi } from 'vitest';
++
++const mocks = vi.hoisted(() => ({
++  currentDevStatus: vi.fn(async (): Promise<unknown> => undefined),
++}));
++
++vi.mock('@/lib/server/dev-status', () => ({ currentDevStatus: mocks.currentDevStatus }));
++
++import { GET } from './route';
++
++describe('GET /api/dev-status', () => {
++  it('운영 빌드면(undefined) active:false만 돌려준다', async () => {
++    mocks.currentDevStatus.mockResolvedValueOnce(undefined);
++
++    const response = await GET();
++
++    expect(await response.json()).toEqual({ active: false });
++  });
++
++  it('dev 모드면 active:true와 함께 상태를 펼쳐서 돌려준다', async () => {
++    mocks.currentDevStatus.mockResolvedValueOnce({ bootHead: 'abc1234', headNow: 'def5678', codeChanged: true, lockfileChanged: false });
++
++    const response = await GET();
++
++    expect(await response.json()).toEqual({ active: true, bootHead: 'abc1234', headNow: 'def5678', codeChanged: true, lockfileChanged: false });
++  });
++});
+diff --git a/apps/studio/app/api/dev-status/route.ts b/apps/studio/app/api/dev-status/route.ts
+new file mode 100644
+index 00000000..36463955
+--- /dev/null
++++ b/apps/studio/app/api/dev-status/route.ts
+@@ -0,0 +1,11 @@
++import { currentDevStatus } from '@/lib/server/dev-status';
++
++/**
++ * 개발 서버(로컬 `next dev`)의 코드가 부팅 뒤 바뀌었는지 화면 배너가 물어보는 자리. 운영 빌드에서는
++ * `currentDevStatus`가 항상 undefined를 돌려줘 `{ active: false }`가 된다. 로그인한 화면에서만 쓰므로
++ * 그 밖의 라우트와 같이 평소 인증을 거친다(auth.ts의 PUBLIC_PATHS에 넣지 않는다).
++ */
++export async function GET() {
++  const status = await currentDevStatus();
++  return Response.json(status ? { active: true, ...status } : { active: false });
++}
+diff --git a/apps/studio/app/layout.tsx b/apps/studio/app/layout.tsx
+index a821e2ca..6ad23953 100644
+--- a/apps/studio/app/layout.tsx
++++ b/apps/studio/app/layout.tsx
+@@ -1,5 +1,6 @@
+ import type { Metadata } from "next";
+ import { IBM_Plex_Mono, IBM_Plex_Sans_KR } from "next/font/google";
++import { DevStatusBanner } from "@/components/dev-status-banner";
+ import "./globals.css";
+ 
+ const plexSans = IBM_Plex_Sans_KR({
+@@ -24,7 +25,10 @@ export const metadata: Metadata = {
+ export default function RootLayout({ children }: LayoutProps<"/">) {
+   return (
+     <html lang="ko" className={`${plexSans.variable} ${plexMono.variable} h-full antialiased`}>
+-      <body className="min-h-full">{children}</body>
++      <body className="min-h-full">
++        <DevStatusBanner />
++        {children}
++      </body>
+     </html>
+   );
+ }
+diff --git a/apps/studio/components/dev-status-banner.test.tsx b/apps/studio/components/dev-status-banner.test.tsx
+new file mode 100644
+index 00000000..d9f366c2
+--- /dev/null
++++ b/apps/studio/components/dev-status-banner.test.tsx
+@@ -0,0 +1,46 @@
++import { renderToStaticMarkup } from "react-dom/server";
++import { describe, expect, it } from "vitest";
++import { DevStatusBanner, DevStatusBannerView } from "./dev-status-banner";
++
++describe("DevStatusBannerView", () => {
++  it("코드가 바뀌었으면 옛 커밋→새 커밋과 다시 시작하라는 안내를 보여준다", () => {
++    const html = renderToStaticMarkup(
++      <DevStatusBannerView status={{ active: true, bootHead: "abc1234", headNow: "def5678", codeChanged: true, lockfileChanged: false }} dismissedHead={undefined} onDismiss={() => undefined} />,
++    );
++
++    expect(html).toContain("abc1234→def5678");
++    expect(html).toContain("다시 시작하세요");
++    expect(html).not.toContain("의존성도 바뀌어");
++  });
++
++  it("의존성(pnpm-lock.yaml)도 바뀌었으면 다시 설치한다는 문구를 더한다", () => {
++    const html = renderToStaticMarkup(
++      <DevStatusBannerView status={{ active: true, bootHead: "abc1234", headNow: "def5678", codeChanged: true, lockfileChanged: true }} dismissedHead={undefined} onDismiss={() => undefined} />,
++    );
++
++    expect(html).toContain("의존성도 바뀌어 다시 시작할 때 설치합니다");
++  });
++
++  it("운영 빌드(active=false)거나 코드가 바뀌지 않았으면 아무것도 그리지 않는다", () => {
++    expect(renderToStaticMarkup(<DevStatusBannerView status={{ active: false }} dismissedHead={undefined} onDismiss={() => undefined} />)).toBe("");
++    expect(
++      renderToStaticMarkup(
++        <DevStatusBannerView status={{ active: true, bootHead: "abc1234", headNow: "abc1234", codeChanged: false, lockfileChanged: false }} dismissedHead={undefined} onDismiss={() => undefined} />,
++      ),
++    ).toBe("");
++    expect(renderToStaticMarkup(<DevStatusBannerView status={undefined} dismissedHead={undefined} onDismiss={() => undefined} />)).toBe("");
++  });
++
++  it("닫기를 누른 커밋과 지금 커밋이 같으면 다시 그리지 않는다", () => {
++    const html = renderToStaticMarkup(
++      <DevStatusBannerView status={{ active: true, bootHead: "abc1234", headNow: "def5678", codeChanged: true, lockfileChanged: false }} dismissedHead="def5678" onDismiss={() => undefined} />,
++    );
++    expect(html).toBe("");
++  });
++});
++
++describe("DevStatusBanner", () => {
++  it("fetch 결과가 오기 전(첫 그리기)에는 아무것도 보여주지 않는다", () => {
++    expect(renderToStaticMarkup(<DevStatusBanner />)).toBe("");
++  });
++});
+diff --git a/apps/studio/components/dev-status-banner.tsx b/apps/studio/components/dev-status-banner.tsx
+new file mode 100644
+index 00000000..63ca5154
+--- /dev/null
++++ b/apps/studio/components/dev-status-banner.tsx
+@@ -0,0 +1,84 @@
++"use client";
++
++import { useCallback, useEffect, useRef, useState } from "react";
++
++export interface DevStatusResponse {
++  active: boolean;
++  bootHead?: string;
++  headNow?: string;
++  codeChanged?: boolean;
++  lockfileChanged?: boolean;
++}
++
++/** 포커스가 다시 올 때마다 확인하되, 이 간격보다 자주는 다시 묻지 않는다 — 공격적으로 폴링하지 않는다 */
++const MIN_CHECK_INTERVAL_MS = 60_000;
++
++/**
++ * 개발 서버(로컬 `next dev`)의 코드가 켤 때와 달라졌으면 알려주는 배너. 운영 빌드에서는 서버가 항상
++ * `{ active: false }`를 돌려주므로 아무것도 그리지 않는다. 데스크톱 앱(apps/desktop/src/main.ts의
++ * `warnIfRoutesAreStale`)과 같은 결로, 창(탭)이 포커스를 받을 때만 확인한다(최소 침습).
++ */
++export function DevStatusBanner() {
++  const [status, setStatus] = useState<DevStatusResponse | undefined>();
++  const [dismissedHead, setDismissedHead] = useState<string | undefined>();
++  const lastCheckedAt = useRef(0);
++
++  const check = useCallback(() => {
++    const now = Date.now();
++    if (now - lastCheckedAt.current < MIN_CHECK_INTERVAL_MS) return;
++    lastCheckedAt.current = now;
++    fetch("/api/dev-status")
++      .then((response) => (response.ok ? (response.json() as Promise<DevStatusResponse>) : undefined))
++      .then((data) => {
++        if (data) setStatus(data);
++      })
++      .catch(() => {
++        // 확인 자체가 실패해도(네트워크 순간 끊김 등) 배너는 참고용이라 그냥 넘어간다
++      });
++  }, []);
++
++  useEffect(() => {
++    check();
++    window.addEventListener("focus", check);
++    return () => window.removeEventListener("focus", check);
++  }, [check]);
++
++  return <DevStatusBannerView status={status} dismissedHead={dismissedHead} onDismiss={setDismissedHead} />;
++}
++
++/**
++ * 실제로 그리는 부분만 떼어 둔다(테스트가 fetch·effect 없이 상태만 넣어 확인할 수 있게, AccountCard와 같은 결).
++ * 데스크톱 셸에 "다시 시작" IPC가 아직 없어(content-preload.ts가 여는 통로는 pickFolder뿐이다) 버튼은
++ * 두지 않고 글로만 안내한다 — 그 통로가 생기면 여기에 버튼을 더한다.
++ */
++export function DevStatusBannerView({
++  status,
++  dismissedHead,
++  onDismiss,
++}: {
++  status: DevStatusResponse | undefined;
++  dismissedHead: string | undefined;
++  onDismiss: (head: string | undefined) => void;
++}) {
++  if (!status?.active || !status.codeChanged || status.headNow === dismissedHead) return null;
++
++  return (
++    <div
++      role="status"
++      className="fixed inset-x-0 top-0 z-50 flex items-center justify-between gap-3 border-b border-wait/40 bg-wait/10 px-4 py-2 text-sm text-wait"
++    >
++      <p>
++        b-studio 코드가 바뀌었습니다({status.bootHead}→{status.headNow}). 진행 중인 작업이 끝나면 앱을 다시 시작하세요.
++        {status.lockfileChanged ? " 의존성도 바뀌어 다시 시작할 때 설치합니다." : ""}
++      </p>
++      <button
++        type="button"
++        onClick={() => onDismiss(status.headNow)}
++        aria-label="닫기"
++        className="shrink-0 rounded-control px-2 py-1 text-xs hover:bg-wait/15"
++      >
++        닫기
++      </button>
++    </div>
++  );
++}
+diff --git a/apps/studio/lib/server/dev-status.test.ts b/apps/studio/lib/server/dev-status.test.ts
+new file mode 100644
+index 00000000..1bb37db9
+--- /dev/null
++++ b/apps/studio/lib/server/dev-status.test.ts
+@@ -0,0 +1,79 @@
++import { afterEach, describe, expect, it } from 'vitest';
++import { currentDevStatus, isDevMode, resetDevStatusBootCache, type DevStatusDeps } from './dev-status';
++
++afterEach(() => {
++  resetDevStatusBootCache();
++});
++
++function deps(overrides: Partial<DevStatusDeps> = {}): DevStatusDeps {
++  return { gitHead: async () => 'abc1234', lockfileHash: async () => 'lock-a', isDevMode: () => true, ...overrides };
++}
++
++describe('isDevMode', () => {
++  it('NODE_ENV가 production이 아니면 개발 모드다(설정하지 않은 테스트·next dev 모두 development로 본다)', () => {
++    expect(isDevMode({})).toBe(true);
++    expect(isDevMode({ NODE_ENV: 'development' })).toBe(true);
++    expect(isDevMode({ NODE_ENV: 'production' })).toBe(false);
++  });
++});
++
++describe('currentDevStatus', () => {
++  it('운영 빌드(isDevMode=false)면 git을 부르지 않고 undefined를 돌려준다', async () => {
++    let called = false;
++    const status = await currentDevStatus(
++      deps({
++        isDevMode: () => false,
++        gitHead: async () => {
++          called = true;
++          return 'abc1234';
++        },
++      }),
++    );
++    expect(status).toBeUndefined();
++    expect(called).toBe(false);
++  });
++
++  it('git 저장소가 아니면(gitHead가 undefined) undefined를 돌려준다', async () => {
++    const status = await currentDevStatus(deps({ gitHead: async () => undefined }));
++    expect(status).toBeUndefined();
++  });
++
++  it('부팅 뒤 커밋이 그대로면 codeChanged는 false다', async () => {
++    const status = await currentDevStatus(deps());
++    expect(status).toEqual({ bootHead: 'abc1234', headNow: 'abc1234', codeChanged: false, lockfileChanged: false });
++  });
++
++  it('부팅 시점의 커밋을 한 번만 읽고(캐시), 그 뒤 git pull로 커밋이 바뀌면 codeChanged가 true다', async () => {
++    let head = 'abc1234';
++    const d = deps({ gitHead: async () => head });
++
++    const first = await currentDevStatus(d);
++    expect(first).toEqual({ bootHead: 'abc1234', headNow: 'abc1234', codeChanged: false, lockfileChanged: false });
++
++    head = 'def5678';
++    const second = await currentDevStatus(d);
++    // 부팅 시점(bootHead)은 캐시된 첫 값 그대로, 지금 커밋만 바뀐다
++    expect(second).toEqual({ bootHead: 'abc1234', headNow: 'def5678', codeChanged: true, lockfileChanged: false });
++  });
++
++  it('부팅 뒤 pnpm-lock.yaml 해시가 바뀌면 lockfileChanged가 true다', async () => {
++    let lock = 'lock-a';
++    const d = deps({ lockfileHash: async () => lock });
++
++    await currentDevStatus(d);
++    lock = 'lock-b';
++    const status = await currentDevStatus(d);
++    expect(status?.lockfileChanged).toBe(true);
++    expect(status?.codeChanged).toBe(false);
++  });
++
++  it('지금 커밋을 읽지 못하면(일시적 git 오류) 바뀌지 않은 것으로 본다', async () => {
++    let fail = false;
++    const d = deps({ gitHead: async () => (fail ? undefined : 'abc1234') });
++
++    await currentDevStatus(d);
++    fail = true;
++    const status = await currentDevStatus(d);
++    expect(status).toEqual({ bootHead: 'abc1234', headNow: 'abc1234', codeChanged: false, lockfileChanged: false });
++  });
++});
+diff --git a/apps/studio/lib/server/dev-status.ts b/apps/studio/lib/server/dev-status.ts
+new file mode 100644
+index 00000000..72b8e3e8
+--- /dev/null
++++ b/apps/studio/lib/server/dev-status.ts
+@@ -0,0 +1,93 @@
++import { execFile } from 'node:child_process';
++import { createHash } from 'node:crypto';
++import { readFile } from 'node:fs/promises';
++import path from 'node:path';
++import { promisify } from 'node:util';
++
++const execFileAsync = promisify(execFile);
++
++/**
++ * `next dev`로 뜬 개발 서버는 메인 체크아웃(apps/studio)에서 돈다. 이 프로세스가 떠 있는 동안 누군가
++ * `git pull`을 하면 세션이 들고 있는 클래스 인스턴스는 옛 코드 그대로인데(예: "commitPaths is not a
++ * function") 화면은 아무 것도 모른다. 부팅 시점의 커밋을 한 번만 기록해 두고 지금 커밋과 비교해, 바뀌었으면
++ * 화면이 "앱을 다시 시작하세요"를 알릴 수 있게 한다. 운영 빌드(`next build && next start`)에서는
++ * `isDevMode`가 false라 아무 것도 읽지 않는다.
++ */
++export interface DevStatus {
++  /** 부팅 시점(이 모듈을 처음 쓸 때)의 커밋(짧은 해시) */
++  bootHead: string;
++  /** 지금 커밋. 확인할 수 없으면(일시적인 git 오류 등) bootHead와 같다고 본다 */
++  headNow: string;
++  /** 코드가 바뀌었는가(bootHead !== headNow) */
++  codeChanged: boolean;
++  /** 부팅 뒤 pnpm-lock.yaml이 바뀌었는가(다시 시작할 때 설치가 필요하다는 뜻) */
++  lockfileChanged: boolean;
++}
++
++/** 테스트가 git·파일시스템을 실제로 부르지 않고 갈아 끼울 수 있게 하는 바깥 세계 */
++export interface DevStatusDeps {
++  /** 지금 커밋(짧은 해시). git 저장소가 아니면(운영 빌드 등) undefined */
++  gitHead: () => Promise<string | undefined>;
++  /** pnpm-lock.yaml의 해시. 읽지 못하면 undefined */
++  lockfileHash: () => Promise<string | undefined>;
++  isDevMode: () => boolean;
++}
++
++/** 테스트가 process.env 대신 필요한 값만 넘길 수 있게 좁힌 형태(auth.ts의 Env와 같은 결) */
++type Env = Record<string, string | undefined>;
++
++/** `next build`로 만든 운영 빌드에서는 아무 것도 하지 않는다 — next dev만 NODE_ENV를 development로 둔다 */
++export function isDevMode(env: Env = process.env): boolean {
++  return env.NODE_ENV !== 'production';
++}
++
++/** apps/studio에서 두 단계 위 — 모노레포 루트(.git·pnpm-lock.yaml이 있는 곳). 실행 시점에만 정해지는 경로다 */
++function repoRoot(): string {
++  return path.resolve(/* turbopackIgnore: true */ process.cwd(), '../..');
++}
++
++async function realGitHead(): Promise<string | undefined> {
++  try {
++    const { stdout } = await execFileAsync('git', ['rev-parse', '--short', 'HEAD'], { cwd: repoRoot() });
++    return stdout.trim() || undefined;
++  } catch {
++    return undefined;
++  }
++}
++
++async function realLockfileHash(): Promise<string | undefined> {
++  try {
++    const content = await readFile(/* turbopackIgnore: true */ path.join(repoRoot(), 'pnpm-lock.yaml'));
++    return createHash('sha256').update(content).digest('hex');
++  } catch {
++    return undefined;
++  }
++}
++
++export const realDevStatusDeps: DevStatusDeps = { gitHead: realGitHead, lockfileHash: realLockfileHash, isDevMode };
++
++let boot: { head: string; lockHash: string | undefined } | undefined;
++
++/** 부팅 시점 값을 한 번만 읽어 둔다(그 뒤로는 요청마다 git을 다시 부르지 않는다) */
++async function bootState(deps: DevStatusDeps): Promise<{ head: string; lockHash: string | undefined } | undefined> {
++  if (boot !== undefined) return boot;
++  const head = await deps.gitHead();
++  if (head === undefined) return undefined;
++  boot = { head, lockHash: await deps.lockfileHash() };
++  return boot;
++}
++
++/** 지금 상태를 부팅 시점과 비교한다. 운영 빌드거나 git 저장소를 찾을 수 없으면 undefined */
++export async function currentDevStatus(deps: DevStatusDeps = realDevStatusDeps): Promise<DevStatus | undefined> {
++  if (!deps.isDevMode()) return undefined;
++  const base = await bootState(deps);
++  if (base === undefined) return undefined;
++  const headNow = (await deps.gitHead()) ?? base.head;
++  const lockNow = await deps.lockfileHash();
++  return { bootHead: base.head, headNow, codeChanged: headNow !== base.head, lockfileChanged: lockNow !== base.lockHash };
++}
++
++/** 테스트 전용: 부팅 캐시를 비워 다음 호출이 deps를 다시 읽게 한다 */
++export function resetDevStatusBootCache(): void {
++  boot = undefined;
++}
+diff --git a/docs/decisions.md b/docs/decisions.md
+index 8c9e0ed0..35e9a82e 100644
+--- a/docs/decisions.md
++++ b/docs/decisions.md
+@@ -122,6 +122,7 @@
+ - [ADR-105 테스트 탭 실행 결과를 세션 상태 폴더에 남겨 서버 재시작에도 잃지 않는다](#adr-105-테스트-탭-실행-결과를-세션-상태-폴더에-남겨-서버-재시작에도-잃지-않는다)
+ - [ADR-106 요구사항 탭 도그푸딩에서 드러난 여섯 가지 마찰을 고친다](#adr-106-요구사항-탭-도그푸딩에서-드러난-여섯-가지-마찰을-고친다)
+ - [ADR-107 PR 생성도 이슈 발행과 같은 토큰을 찾고, "올리기 전 점검"에서도 바로 올릴 수 있게 한다](#adr-107-pr-생성도-이슈-발행과-같은-토큰을-찾고-올리기-전-점검에서도-바로-올릴-수-있게-한다)
++- [ADR-108 로컬 폴더 모드 도그푸딩: 서버를 띄우기 전 의존성을 설치하고, 뜬 뒤 코드가 바뀌면 화면에 알린다](#adr-108-로컬-폴더-모드-도그푸딩-서버를-띄우기-전-의존성을-설치하고-뜬-뒤-코드가-바뀌면-화면에-알린다)
+ 
+ ---
+ 
+@@ -4434,6 +4435,44 @@ E4가 남긴 두 원인을 규칙으로 겨냥합니다. **둘 다 선택이고
+ 
+ ---
+ 
++## ADR-108 로컬 폴더 모드 도그푸딩: 서버를 띄우기 전 의존성을 설치하고, 뜬 뒤 코드가 바뀌면 화면에 알린다
++
++상태: 채택
++관련: ADR-062, ADR-085
++
++### 맥락
++과제를 b-studio로 직접 개발하며 겪은 "로컬 폴더 모드"(데스크톱 앱이 저장소 루트에서 `pnpm studio launch --json --mode local`로 `next dev`를 띄우는 모드) 도그푸딩 마찰 두 가지다.
++
++1. **main을 받은(`git pull`) 뒤 b-studio를 켜면 "Module not found" 오류 화면이 떴다.** pnpm-lock.yaml이 바뀌어 새 의존성이 들어왔는데, `studio launch`는 그냥 `next dev`만 띄운다 — 아무도 `pnpm install`을 불러 주지 않는다. 사람이 터미널로 가서 직접 설치해야 했고, 그 사실을 알아채기까지 오류 화면의 스택을 읽어야 했다.
++2. **dev 서버가 떠 있는 동안 저장소 코드가 바뀌면(다른 터미널에서 git pull) 이미 만든 세션 객체가 옛 클래스 그대로 남았다.** 예를 들어 세션이 들고 있는 `CheckpointStore` 인스턴스가 옛 코드의 메서드를 찾다가 "commitPaths is not a function"으로 죽었다. 화면에는 아무 신호가 없어, 사람이 "왜 갑자기 안 되지"를 겪은 뒤에야 서버를 다시 띄워야 한다는 걸 깨달았다.
++
++### 검토한 선택지
++| 항목 | 방식 | 결정 이유 |
++|---|---|---|
++| 1 | A. 매번(`launch`를 부를 때마다) `pnpm install`을 돈다 | 이미 최신이어도 몇 초~몇십 초가 더 걸린다 — 서버가 이미 떠 있어 바로 열기만 하면 되는 가장 흔한 경우에도 느려진다 |
++|   | **B. pnpm-lock.yaml 해시를 launch가 남기는 설치 표지 파일(`~/.cache/b-studio/launch/install.hash`)과 비교해, 다르면만 설치한다** | 적용 — launch가 스스로 쓰고 읽는 값이라 `node_modules/.modules.yaml`처럼 pnpm 내부 포맷을 해석할 필요가 없고(버전이 바뀌어도 깨지지 않는다), 테스트에서도 실제 git 저장소 없이 가짜 해시·표지 값으로 분기를 확인할 수 있다 |
++|   | C. `node_modules/.modules.yaml`(pnpm이 적어 두는 설치 메타데이터)을 읽어 lockfile과 맞는지 비교한다 | pnpm 내부 포맷이라 버전이 바뀌면 필드가 바뀔 수 있고, 읽는 쪽(b-studio)이 그 포맷을 영구히 떠안게 된다 — B가 더 적은 가정으로 같은 결과를 낸다 |
++| 2 | A. 매 요청마다(또는 폴링으로 자주) git HEAD를 확인한다 | `/api/health`는 컨테이너 헬스체크가 자주 부르는 자리라, 거기에 git 호출을 얹으면 "느린 확인은 넣지 않는다"는 그 라우트의 기존 원칙을 깨고, 매 요청마다 프로세스를 띄우는 비용도 쌓인다 |
++|   | **B. 부팅 시점(이 서버 모듈을 처음 쓸 때) 커밋을 한 번만 기록해 캐시해 두고, 화면이 `/api/dev-status`를 창 포커스가 돌아올 때만(최소 침습) 물어본다** | 적용 — 데스크톱 앱(`main.ts`)의 `warnIfRoutesAreStale`과 같은 결(창이 포커스를 받을 때만 가볍게 확인)이라 패턴이 하나 더 늘지 않는다. 운영 빌드에서는 `NODE_ENV==='production'`이면 아예 git을 부르지 않는다 |
++
++### 결정
++1. **`studio launch`가 띄우기 전에 pnpm-lock.yaml 해시를 확인한다(apps/cli/src/commands/launch.ts).** Docker 확인(2단계)과 띄우기(기존 3단계, 이제 4단계) 사이에 "의존성" 단계를 더했다. `LaunchDeps`에 `lockfileHash`·`readInstallMarker`·`writeInstallMarker` 세 함수를 더해(기존 `probe`·`exec`·`spawn`과 같은 주입 방식) 테스트가 실제 저장소 없이 분기를 확인한다. 지금 해시가 표지와 다르면 `pnpm install --frozen-lockfile --prefer-offline`을 돌리고(진행 문구는 `info()`로 stderr에 남아, 데스크톱 로딩 화면(`loading.js`)이 이미 하던 그대로 "pnpm-lock.yaml이 바뀌어 의존성을 설치합니다…" 줄을 보여준다 — 로딩 화면 쪽은 손대지 않았다), 성공하면 표지를 갱신한다. 설치가 실패하면(`code !== 0`) 깨진 서버를 띄우지 않고 종료 코드 1로 멈추며, 이유를 한국어로 보여준다. pnpm-lock.yaml을 읽을 수 없으면(테스트의 가짜 저장소 등) 의존성 확인 자체를 건너뛴다.
++2. **studio 서버가 부팅 시점 git HEAD와 pnpm-lock.yaml 해시를 기억한다(apps/studio/lib/server/dev-status.ts).** `isDevMode`가 `NODE_ENV !== 'production'`일 때만 동작하고, `currentDevStatus`가 부팅 시점 값(최초 호출에서 한 번만 `git rev-parse --short HEAD`로 읽어 캐시)과 지금 값을 비교해 `{ bootHead, headNow, codeChanged, lockfileChanged }`를 돌려준다. `GET /api/dev-status`(새 라우트, 평소대로 인증을 거친다 — `auth.ts`의 PUBLIC_PATHS에는 넣지 않았다)가 이를 JSON으로 노출한다.
++3. **화면에 비차단 배너를 더한다(apps/studio/components/dev-status-banner.tsx).** 루트 레이아웃(`app/layout.tsx`)에 넣어 모든 화면에서 뜨고, 코드가 바뀌었을 때만 "b-studio 코드가 바뀌었습니다(<옛 커밋>→<새 커밋>). 진행 중인 작업이 끝나면 앱을 다시 시작하세요"를 보여주며, pnpm-lock.yaml도 함께 바뀌었으면 "의존성도 바뀌어 다시 시작할 때 설치합니다"를 덧붙인다. 창(탭)이 포커스를 받을 때만 확인하고 60초 안에는 다시 묻지 않는다(데스크톱 앱의 `warnIfRoutesAreStale`과 같은 "최소 침습" 패턴). 데스크톱 셸에 "다시 시작" IPC가 아직 없어(`content-preload.ts`가 여는 통로는 `pickFolder` 하나뿐이다) 버튼은 두지 않고 글로만 안내한다. "닫기"를 누르면 그 커밋에 대해서는 다시 뜨지 않는다.
++
++### 검증 결과
++- `apps/cli/src/commands/launch.test.ts`: 지금 pnpm-lock.yaml 해시가 설치 표지와 다르면(첫 설치 포함) `pnpm install`을 먼저 하고 표지를 갱신하는 것, 같으면 건너뛰는 것, 해시를 읽지 못하면(가짜 저장소) 확인 자체를 건너뛰는 것, 설치가 실패하면 서버를 띄우지 않고 종료 코드 1이 되는 것을 확인했다(기존 13건에 5건을 더해 18건 모두 통과).
++- `apps/studio/lib/server/dev-status.test.ts`: 운영 빌드면 git을 전혀 부르지 않는 것, git 저장소가 아니면 undefined인 것, 부팅 시점 커밋을 한 번만 읽어 캐시하고 그 뒤 커밋이 바뀌면 `codeChanged`가 true가 되는 것, pnpm-lock.yaml 해시가 바뀌면 `lockfileChanged`가 true가 되는 것, 지금 커밋을 일시적으로 못 읽으면 바뀌지 않은 것으로 보는 것을 확인했다.
++- `apps/studio/components/dev-status-banner.test.tsx`: 코드가 바뀌었을 때 옛→새 커밋 문구와 안내가 뜨는 것, pnpm-lock.yaml도 바뀌면 추가 문구가 붙는 것, 운영 빌드·코드가 안 바뀜·닫은 커밋과 같으면 아무것도 그리지 않는 것을 확인했다.
++- `pnpm -r typecheck`(6개 패키지) 전부 `Done`. `vitest run apps/cli apps/desktop apps/studio`(저장소 루트 `vitest.config.ts`로 돈다 — `pnpm --filter`로 apps/studio 안에서 바로 돌리면 그 설정의 `@/` 별칭을 못 찾아 일부 라우트 테스트가 실패한다) 전체(1,605건) 모두 통과.
++
++### 감수한 트레이드오프
++- **설치 표지는 launch가 스스로 쓰고 읽는 값이라, 터미널로 직접 `pnpm install`을 하면(launch를 거치지 않고) 표지가 갱신되지 않는다.** 그러면 다음 `studio launch`가 "이미 최신인데" 한 번 더 설치를 돈다 — 느려질 뿐 틀린 서버를 띄우지는 않으니 안전한 쪽으로 보수적이다.
++- **코드 변경 배너는 git HEAD만 본다.** 커밋하지 않은 변경(예: 다른 터미널에서 파일만 고치고 커밋은 안 함)은 잡아내지 못한다 — "commitPaths is not a function" 같은 사고의 실제 원인(git pull로 커밋이 바뀜)에는 맞지만, 완전한 "코드가 조금이라도 바뀌었는가" 감지는 아니다.
++- **배너는 화면 맨 위에 고정(`position: fixed`)으로 겹쳐 그린다.** 본문 레이아웃(각 화면의 `h-full`·`flex` 계산)을 밀어내지 않으려는 선택이라, 뜨는 동안 맨 위 몇 줄이 살짝 가려질 수 있다 — 흔치 않은 사건(개발 중 git pull)이라 감수했다.
++
++---
++
+ ## 출처
+ 
+ - 토스 테크, [AI가 만든 코드가 어드민이 되기까지](https://toss.tech/article/52885)

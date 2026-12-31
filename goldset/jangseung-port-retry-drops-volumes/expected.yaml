@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: named-volumes-deleted-on-retry
+    path: packages/sandbox/src/docker/compose-provider.ts
+    start_line: 715
+    end_line: 715
+    category: data-loss
+    note: '포트 충돌로 재시도하기 전에 down --volumes를 돌려 이름 있는 볼륨까지 지운다. 스냅숏으로 채운 볼륨이나 다시 여는 세션의 DB 데이터가 사라진다. 고친 커밋 d71371dce.'

@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: semicolon-path-not-blocked
+    path: packages/sandbox/edge/edge.mjs
+    start_line: 74
+    end_line: 74
+    category: security
+    note: '해석이 갈리는 경로를 막는 검사에 경로 매개변수(;와 %3b)가 빠졌다. 매개변수를 떼고 해석하는 서버에서는 ..;가 위 폴더로 올라가 경로 규칙을 벗어난다. 고친 커밋 bb93ef3a1.'

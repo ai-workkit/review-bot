@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: prefix-not-unique
+    path: src/data_check/flink.py
+    start_line: 58
+    end_line: 59
+    category: correctness
+    note: '폴더 이름의 앞 6자리를 늘 작업 구분에 쓴다. Flink Kubernetes Operator 옛 판의 job id는 앞자리가 000000이나 ffffff로 같아 다른 작업을 같은 작업으로 본다. 고친 커밋 6eb2381b9.'

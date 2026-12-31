@@ -1,0 +1,44 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 84f65ff..6027232 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -4,6 +4,8 @@
+ 
+ ## [아직 릴리스하지 않음]
+ 
++- 편집 메뉴에 "선택 붙여넣기"를 "붙여넣기" 다음에 더했습니다(Ghostty 편집 메뉴와 같은 자리). 앱 안 선택 클립보드를 붙여넣기 보호를 거쳐 붙여넣고, 비었으면 아무것도 하지 않습니다. 단축키는 걸지 않습니다. #495
++
+ ## [0.55.0] - 2026-11-14
+ 
+ Ghostty 1.4.0 기준 고르기 복사. Ghostty 1.4.0(2026-10-27)이 나온 것을 알고 기본값을 다시 견줬습니다. 마일스톤 0.55.
+diff --git a/crates/bt-app/src/menu.rs b/crates/bt-app/src/menu.rs
+index 0b85509..8d5d262 100644
+--- a/crates/bt-app/src/menu.rs
++++ b/crates/bt-app/src/menu.rs
+@@ -25,6 +25,7 @@ pub fn action_for(id: &str) -> Option<MenuCommand> {
+         "window_title" => MenuCommand::Action(Action::PromptWindowTitle),
+         "copy" => MenuCommand::Action(Action::Copy),
+         "paste" => MenuCommand::Action(Action::Paste),
++        "paste_selection" => MenuCommand::Action(Action::PasteSelection),
+         "select_all" => MenuCommand::Action(Action::SelectAll),
+         "clear_screen" => MenuCommand::Action(Action::ClearScreen),
+         "bigger" => MenuCommand::Action(Action::FontBigger(1.0)),
+@@ -110,6 +111,7 @@ pub fn build(secure_on: bool) -> (muda::Menu, muda::CheckMenuItem) {
+         &[
+             &item("copy", "복사"),
+             &item("paste", "붙여넣기"),
++            &item("paste_selection", "선택 붙여넣기"),
+             &item("select_all", "모두 고르기"),
+             &PredefinedMenuItem::separator(),
+             &item("clear_screen", "화면 지우기"),
+@@ -192,6 +194,10 @@ mod tests {
+         );
+         assert_eq!(action_for("quit"), Some(MenuCommand::Action(Action::Quit)));
+         assert_eq!(action_for("secure_input"), Some(MenuCommand::ToggleSecureKeyboardEntry));
++        assert_eq!(
++            action_for("paste_selection"),
++            Some(MenuCommand::Action(Action::PasteSelection))
++        );
+         assert_eq!(action_for("nope"), None);
+     }
+ }

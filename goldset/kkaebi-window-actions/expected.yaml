@@ -1,0 +1,21 @@
+version: 1
+approved_by: []
+findings:
+  - id: reset-size-misses-chrome
+    path: crates/bt-app/src/winact.rs
+    start_line: 44
+    end_line: 44
+    category: correctness
+    note: '칸 크기와 여백만 더하고 제목 막대 아래 비움과 탭 줄 높이를 뺐다. window-height로 정한 줄 수보다 적게 보인다. 고친 커밋 6ecbdd57e.'
+  - id: confirm-bar-left-behind
+    path: crates/bt-app/src/app.rs
+    start_line: 3118
+    end_line: 3129
+    category: correctness
+    note: '옮긴 칸에 매인 찾기와 제목 막대만 닫고 확인 막대는 닫지 않는다. 칸 닫기나 붙여넣기 확인이 옛 창에 남는다. 고친 커밋 2fe4accd2.'
+  - id: focus-report-sent-twice
+    path: crates/bt-app/src/app.rs
+    start_line: 3132
+    end_line: 3136
+    category: correctness
+    note: '초점 상태만 바꾸고 옮긴 칸에 보낼 초점 보고를 정하지 않는다. 뒤따르는 포커스 사건이 옛 창의 다른 칸에 CSI O를, 옮긴 칸에 CSI I를 한 번 더 보낸다. 고친 커밋 2fe4accd2.'

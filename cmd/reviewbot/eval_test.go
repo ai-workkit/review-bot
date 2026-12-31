@@ -292,12 +292,17 @@ func TestEvalUsageErrors(t *testing.T) {
 			args[slices.Index(args, "--goldset")+1] = c.goldset
 			return args
 		}, exitInput},
-		"shipped_goldset_empty": {set("--goldset", "../../goldset"), exitInput},
-		"config_unknown_key":    {replaceConfig("version: 1", "version: 1\nkey: x"), exitInput},
-		"config_version":        {replaceConfig("version: 1", "version: 2"), exitInput},
-		"config_no_model":       {replaceConfig("model: model-b", "model: \"\""), exitInput},
-		"config_key_as_name":    {replaceConfig(evalKeyEnv, "sk-secret-value"), exitInput},
-		"config_pipe_name":      {replaceConfig("name: candidate", "name: \"a|b\""), exitInput},
+		"empty_goldset": {func(t *testing.T, _ *evalCase, args []string) []string {
+			dir := t.TempDir()
+			writeFile(t, dir, "README.md", "x")
+			args[slices.Index(args, "--goldset")+1] = dir
+			return args
+		}, exitInput},
+		"config_unknown_key": {replaceConfig("version: 1", "version: 1\nkey: x"), exitInput},
+		"config_version":     {replaceConfig("version: 1", "version: 2"), exitInput},
+		"config_no_model":    {replaceConfig("model: model-b", "model: \"\""), exitInput},
+		"config_key_as_name": {replaceConfig(evalKeyEnv, "sk-secret-value"), exitInput},
+		"config_pipe_name":   {replaceConfig("name: candidate", "name: \"a|b\""), exitInput},
 		"bad_rules": {func(t *testing.T, c *evalCase, args []string) []string {
 			writeFile(t, filepath.Join(c.dir, "rules"), "review.yaml", analyzeReview)
 			return args

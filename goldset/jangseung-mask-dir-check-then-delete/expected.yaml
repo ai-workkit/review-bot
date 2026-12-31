@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: recursive-delete-after-check
+    path: packages/sandbox/src/docker/git-mask.ts
+    start_line: 192
+    end_line: 196
+    category: security
+    note: '실제 위치를 확인한 뒤에 재귀로 지운다. 확인과 삭제 사이에 그 자리가 링크로 바뀌면 엉뚱한 호스트 폴더를 지운다. 고친 커밋 bfde7d7ed.'

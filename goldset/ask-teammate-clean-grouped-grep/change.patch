@@ -1,0 +1,53 @@
+diff --git a/crates/client/tests/ask.rs b/crates/client/tests/ask.rs
+index 8189fce..6b083c8 100644
+--- a/crates/client/tests/ask.rs
++++ b/crates/client/tests/ask.rs
+@@ -1357,6 +1357,17 @@ fn a_search_term_too_common_to_read_is_named_on_the_screen() {
+     );
+ }
+ 
++/// 낱말 여럿을 `git grep` 한 번에 넣으면, 하나가 매 줄에 있는 큰 글에서 시간 상한을 넘김
++#[test]
++fn a_word_on_every_line_beside_another_word_ends_in_time() {
++    let f = Fixture::new();
++    f.commit("src/big.txt", &"값은 3\n".repeat(1_100_000), "큰 파일");
++    let ai = f.ai(&[&[init(), result(json!({"terms": ["값은", "몇이야"]}))]]);
++    let (code, out, err) = f.run(&ai, &["--fetched", "값?"]);
++    assert_eq!(code, UNDECIDED, "{out}{err}");
++    assert!(out.contains("너무 흔해서 뺀 검색어: 값은"), "{out}{err}");
++}
++
+ /// 주의는 답에 한 번만 적고, 상태가 다른 문장만 따로 표시함
+ #[test]
+ fn the_caution_is_written_once_and_only_a_different_sentence_is_marked() {
+diff --git a/crates/evidence/src/find.rs b/crates/evidence/src/find.rs
+index aa7c2cd..4dc9979 100644
+--- a/crates/evidence/src/find.rs
++++ b/crates/evidence/src/find.rs
+@@ -412,10 +412,13 @@ fn grep(session: &Session, at: &CommitId, terms: &[String]) -> Result<Vec<u8>, E
+         "--no-textconv",
+         "--no-recurse-submodules",
+     ];
++    // 괄호로 묶으면 `git grep`이 줄마다 견줌. 묶지 않으면 걸릴 줄을 미리 건너뛰어 찾는데, 한
++    // 낱말이 매 줄에 있고 다른 낱말이 없는 큰 파일에서 파일 크기의 제곱으로 느려짐
++    args.push("(");
+     for term in terms {
+         args.extend(["-e", term]);
+     }
+-    args.extend([at.as_str(), "--"]);
++    args.extend([")", at.as_str(), "--"]);
+     let out = session.output(&args)?;
+     // 1은 찾은 것이 없음
+     if !matches!(out.status.code(), Some(0 | 1)) {
+diff --git "a/docs/05-\352\270\260\354\210\240-\354\204\244\352\263\204.md" "b/docs/05-\352\270\260\354\210\240-\354\204\244\352\263\204.md"
+index 23e2cad..d75df38 100644
+--- "a/docs/05-\352\270\260\354\210\240-\354\204\244\352\263\204.md"
++++ "b/docs/05-\352\270\260\354\210\240-\354\204\244\352\263\204.md"
+@@ -390,6 +390,7 @@ git -C ../shop fetch origin && askt verify --repo ../shop --fetched list.json
+ - `--fetched`가 없으면 모든 문장이 확인 못 함이며 종료 코드 2. 문장마다 적지 않고 답 아래에 한 번 적음
+ - 결과를 JSON으로 내는 것은 아직 없음. 더할 때 상태 이름을 `confirmed`로 쓰지 않음
+ - AI에 주는 경로 목록은 16KiB까지이며 폴더마다 돌아가며 하나씩 뽑음
++- git 검색의 낱말은 괄호로 묶어 `git grep`이 줄마다 견주게 함. 묶지 않으면 한 낱말이 매 줄에 있고 다른 낱말이 없는 큰 파일에서 파일 크기의 제곱으로 느려짐. Apple git 2.50.1은 `-i`를 준 영문 낱말 하나도 묶지 않으면 같았음
+ - git 검색의 출력이 읽기 상한을 넘으면 낱말마다 따로 찾고 넘는 낱말만 뺌. 뺀 낱말은 화면에 적음
+ - 시간 상한과 끝내라는 신호(`INT`, `TERM`, `HUP`, `QUIT`)에 AI의 프로세스 묶음을 끝내고 빈 폴더를 지움. 시작할 때 무시하도록 된 신호는 그대로 무시함(`nohup`). 스스로 묶음을 벗어난 프로세스와 `KILL` 신호는 다루지 못함
+ - AI 도구가 비용을 알리지 않은 호출이 있으면 비용을 「모름」이나 「이상」으로 적음

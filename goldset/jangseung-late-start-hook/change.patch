@@ -1,0 +1,449 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 3faaaf23..5a9aeea0 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -15,6 +15,7 @@
+ 
+ ### 추가
+ 
++- `GET /api/agents`의 세션 항목에 시각을 더 싣습니다: 지금 요청을 시작한 시각(`workingSince`, 작업 중일 때만), 지금 도구가 아직 도는 중인지(`now.running`, 도구 끝 훅을 보내는 CLI에서만), 서브에이전트 행의 시작·마지막 소식 시각(`startedAt`·`lastAt`). 읽기 도구·서브에이전트·할 일 훅도 마지막 활동 시각(`lastActivityAt`)을 늦춥니다. 상태 줄 갱신은 활동으로 치지 않습니다. desk가 "몇 분째", "멈춘 듯"을 셀 바탕입니다(#933).
+ - `GET /api/agents`의 세션 항목에 터미널 CLI가 지금 하는 일을 싣습니다: 지금 쓰는 도구와 대상(`now`), 할 일 진행(`todos`), 문맥 창을 쓴 비율(`context`, Claude만), 마지막 답 한 줄(`lastMessage`), 서브에이전트 인스턴스마다 한 행(`agents`의 subagent 행에 종류·맡은 일·도구), 사람을 기다리는 까닭과 CLI 문구(`terminal.waiting`이 권한 확인 말고 되묻기·입력 필요·입력 대기도 싣고, `terminal.message`에 문구). Claude에는 기다리지 않는 지켜보기 훅(읽기 도구, 도구의 끝, 서브에이전트, 할 일, 권한 확인 창)과 상태 줄을 세션 설정으로 겁니다. 쓰던 상태 줄이 있으면 b-studio 상태 줄이 이어 불러 그대로 보입니다. 사용자 설정 파일은 고치지 않습니다(ADR-189, #920).
+ - (실험) `studio desk`에 지금 변경 화면(`Ctrl-b d`, 스페이스 화면에서는 `d`)을 더했습니다. 고른 세션이 마지막 체크포인트 뒤로 바꾼 파일(새 파일 포함)과 diff를 파일 목록과 나란히 보고, 브랜치와 기준 브랜치보다 뒤처진·앞선 커밋 수를 맨 위에 보입니다. diff 줄에서 `c`로 의견을 달고, `S`로 해결하지 않은 의견을 "파일:줄, 그 줄, 의견"으로 묶어 그 세션의 칸 입력에 넣습니다(보내기는 직접). 보낸 의견은 `x`로 해결 표시를 할 때까지 남아 다음 묶음에도 들어가고, 세션마다 `~/.config/b-studio/desk-comments.json`에 남습니다. 서버에 `GET /api/sessions/{id}/changes`를 더했습니다: 비밀 파일은 빼고 시크릿 값은 가리며, 바이너리는 표시만 하고 큰 새 파일은 앞부분만 줍니다(#924).
+ - `studio desk`가 여러 에이전트 가운데 봐야 할 것을 먼저 보입니다. 사이드바와 카드는 권한·질문·입력 필요 > 오류·검증 실패 > 끝났지만 아직 안 봄 > 작업 중 > 쉼 차례이고, 고르는 동안은 순서를 지킵니다. 보지 않는 칸에서 일을 마친 세션은 초록 "끝남"으로 남다가 그 칸을 보면 흐려지고, 이 표시와 `!`는 desk를 다시 열어도 남습니다. `Ctrl-b j`는 다음에 볼 세션 칸으로 가고(다시 누르면 다음 것), `Ctrl-b Space`는 모든 세션을 급한 순으로 보이고 글자로 거르는 빠른 전환 목록입니다. 지금 보고 있는 칸의 세션은 벨·OS 알림·`!`를 내지 않고, 완료 알림과 입력 필요 알림을 따로 끕니다(`desk.json`의 `notifyDone`·`notifyInput`, 설정 화면 키·알림 탭, 바로 적용). 주의 종류는 새 서버의 주의 객체와 옛 서버의 값을 모두 읽습니다(#922).
+diff --git a/apps/cli/src/desk/types.ts b/apps/cli/src/desk/types.ts
+index 4d516e76..5c37fbd6 100644
+--- a/apps/cli/src/desk/types.ts
++++ b/apps/cli/src/desk/types.ts
+@@ -44,6 +44,8 @@ export interface DeskItem {
+   context?: DeskContext;
+   /** 마지막 답의 앞부분(200자 안, #920) */
+   lastMessage?: string;
++  /** 지금 요청(턴)을 시작한 시각(#933). 작업 중일 때만. "몇 분째"를 센다 */
++  workingSince?: string;
+ }
+ 
+ export interface DeskNow {
+@@ -52,6 +54,8 @@ export interface DeskNow {
+   /** Bash는 명령 첫 줄, 파일 도구는 경로, Grep은 패턴, Agent는 설명 */
+   target?: string;
+   at: string;
++  /** 도구가 아직 끝나지 않았다(#933). 도구 끝 훅을 보내는 CLI에서만 온다. 없으면 모른다 */
++  running?: boolean;
+ }
+ 
+ export interface DeskTodos {
+@@ -87,6 +91,10 @@ export interface DeskAgent {
+   description?: string;
+   /** 지금 쓰는 도구와 대상 한 줄 */
+   tool?: string;
++  /** 서브에이전트가 시작한 시각(#933) */
++  startedAt?: string;
++  /** 서브에이전트의 마지막 소식 시각(#933) */
++  lastAt?: string;
+   tokens: DeskUsage;
+   costUsd?: number;
+ }
+diff --git a/apps/studio/lib/server/agents-overview-desk.test.ts b/apps/studio/lib/server/agents-overview-desk.test.ts
+index e38cd721..70183eb1 100644
+--- a/apps/studio/lib/server/agents-overview-desk.test.ts
++++ b/apps/studio/lib/server/agents-overview-desk.test.ts
+@@ -140,3 +140,22 @@ describe('지금 하는 일·할 일·문맥 창·마지막 답·서브에이전
+     expect(terminal('permission_prompt', 'x', false)).toEqual({ cli: 'down' });
+   });
+ });
++
++describe('시각(#933)', () => {
++  it('workingSince와 서브에이전트 행의 startedAt·lastAt을 싣고, 마지막 활동은 훅의 lastAt이 더 늦으면 그것이다', () => {
++    const live = {
++      workingSince: '2026-10-22T10:40:00.000Z',
++      lastAt: '2026-10-22T11:05:00.000Z',
++      now: { tool: 'Bash', target: 'pnpm test', at: '2026-10-22T11:04:00.000Z', running: true },
++      subagents: [{ id: 'a1', type: 'Explore', state: 'working' as const, startedAt: '2026-10-22T10:50:00.000Z', lastAt: '2026-10-22T11:01:00.000Z' }],
++    };
++    const got = item(source({ live }));
++    expect(got.workingSince).toBe('2026-10-22T10:40:00.000Z');
++    expect(got.now).toEqual(live.now);
++    expect(got.lastActivityAt).toBe('2026-10-22T11:05:00.000Z');
++    expect(got.agents?.[0]).toMatchObject({ startedAt: '2026-10-22T10:50:00.000Z', lastAt: '2026-10-22T11:01:00.000Z' });
++    // 기록의 시각이 더 늦으면 그대로 둔다
++    expect(item(source({ live: { lastAt: '2026-10-22T10:00:00.000Z' } })).lastActivityAt).toBe('2026-10-22T11:00:00.000Z');
++    expect(item(source())).not.toHaveProperty('workingSince');
++  });
++});
+diff --git a/apps/studio/lib/server/agents-overview.ts b/apps/studio/lib/server/agents-overview.ts
+index b0a279b7..79c510b5 100644
+--- a/apps/studio/lib/server/agents-overview.ts
++++ b/apps/studio/lib/server/agents-overview.ts
+@@ -80,6 +80,8 @@ export interface AgentItem {
+   context?: ActivityContext;
+   /** 턴 끝의 마지막 답 한 줄(#920, 200자 안) */
+   lastMessage?: string;
++  /** 터미널 CLI가 지금 요청(턴)을 시작한 시각(#933). 작업 중일 때만. desk가 "몇 분째"를 센다 */
++  workingSince?: string;
+ }
+ 
+ /** 에이전트 내역 한 행(#843). studio desk와 작업 화면이 그대로 그린다 */
+@@ -382,7 +384,8 @@ function evaluate(row: AgentRow, now: number): AgentItem {
+     ...(attention ? { attention } : {}),
+     ...(reason ? { reason } : {}),
+     ...(row.backend ? { backend: row.backend } : {}),
+-    lastActivityAt: row.updatedAt,
++    // 훅의 마지막 소식이 기록보다 늦으면 그것이 마지막 활동이다(#933). 읽기 도구·서브에이전트 훅은 기록에 남지 않는다
++    lastActivityAt: laterOf(row.updatedAt, row.live?.lastAt),
+     ...(runningForMs !== undefined ? { runningForMs } : {}),
+     ...(tokens ? { tokens } : {}),
+     ...(state === 'working' ? { activity: activityOf(row.recent ?? []) } : {}),
+@@ -401,9 +404,15 @@ function evaluate(row: AgentRow, now: number): AgentItem {
+     ...(row.live?.todos ? { todos: row.live.todos } : {}),
+     ...(row.live?.context ? { context: row.live.context } : {}),
+     ...(row.live?.lastMessage ? { lastMessage: row.live.lastMessage } : {}),
++    ...(row.live?.workingSince ? { workingSince: row.live.workingSince } : {}),
+   };
+ }
+ 
++/** 두 ISO 시각 가운데 늦은 것. 둘째가 없거나 읽을 수 없으면 첫째 */
++function laterOf(first: string, second: string | undefined): string {
++  return second && Date.parse(second) > Date.parse(first) ? second : first;
++}
++
+ 
+ const ZERO_USAGE: AgentUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+ 
+@@ -425,6 +434,8 @@ function agentsOf(ledger: readonly TerminalAgentRow[] | undefined, instances: re
+     type: instance.type,
+     ...(instance.description ? { description: instance.description } : {}),
+     ...(instance.tool ? { tool: instance.tool } : {}),
++    ...(instance.startedAt ? { startedAt: instance.startedAt } : {}),
++    ...(instance.lastAt ? { lastAt: instance.lastAt } : {}),
+     tokens: carried?.tokens ?? ZERO_USAGE,
+     ...(carried?.costUsd !== undefined ? { costUsd: carried.costUsd } : {}),
+   });
+diff --git a/apps/studio/lib/server/sessions.ts b/apps/studio/lib/server/sessions.ts
+index cda2e611..aa38fae3 100644
+--- a/apps/studio/lib/server/sessions.ts
++++ b/apps/studio/lib/server/sessions.ts
+@@ -8765,7 +8765,7 @@ async function terminalPromptSubmitted(id: string, input: HookInput): Promise<{
+   // 마지막으로 받은 요청 글을 기억해 둔다. 앞 실행의 검증이 도는 동안 보낸 요청은 그 실행에 이어 붙지만,
+   // 실제 작업은 그 실행이 닫힌 뒤에 시작될 수 있다. 그때 새로 여는 실행의 이름이 된다
+   session.terminalLabel = prompt;
+-  noteTurnStarted((session.terminalActivity ??= newTerminalActivity()));
++  noteTurnStarted((session.terminalActivity ??= newTerminalActivity()), Date.now());
+   const opened = openTerminalRun(session);
+   if (opened) {
+     // 앞 요청이 끝나지 않았다(사용자가 도중에 끊고 다시 말했다). 같은 실행에 잇는다 — 변경 전 기준이 그대로 유지된다
+@@ -8907,7 +8907,7 @@ async function runTerminalTool(id: string, name: string, args: unknown): Promise
+ async function terminalTurnEnded(id: string, input: HookInput): Promise<{ feedback?: string; message?: string }> {
+   const session = terminalSession(id);
+   // 화면의 "지금 하는 일"을 지우고 마지막 답을 남긴다(#920). 검증 여부와 상관없다
+-  noteTurnEnded((session.terminalActivity ??= newTerminalActivity()), input);
++  noteTurnEnded((session.terminalActivity ??= newTerminalActivity()), input, Date.now());
+   const run = openTerminalRun(session);
+   // 실행이 없으면 이 턴은 아무것도 바꾸지 않았다(바꿨다면 쓰기 직전의 훅이 실행을 열었다)
+   if (!run) return {};
+diff --git a/apps/studio/lib/server/terminal-activity.test.ts b/apps/studio/lib/server/terminal-activity.test.ts
+index b67eb5a8..ce5e1fdb 100644
+--- a/apps/studio/lib/server/terminal-activity.test.ts
++++ b/apps/studio/lib/server/terminal-activity.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'vitest';
+-import { activityView, newTerminalActivity, noteActivityHook, noteStatusline, noteToolUse, noteTurnEnded, noteTurnStarted, toolTarget } from './terminal-activity';
++import { activityView, newTerminalActivity, noteActivityHook, noteCliEnded, noteStatusline, noteToolUse, noteTurnEnded, noteTurnStarted, toolTarget } from './terminal-activity';
+ 
+ // 에이전트가 지금 하는 일·할 일·문맥 창·마지막 답·서브에이전트(#920). 훅 입력에서 만든다
+ 
+@@ -36,7 +36,7 @@ describe('지금 하는 일(now)', () => {
+     noteToolUse(state, { agent_id: 'a1', agent_type: 'Explore', tool_name: 'Grep', tool_input: { pattern: 'x' } }, AT + 1);
+     const view = activityView(state)!;
+     expect(view.now).toBeUndefined();
+-    expect(view.subagents).toEqual([{ id: 'a1', type: 'Explore', state: 'working', tool: 'Grep' }]);
++    expect(view.subagents).toEqual([{ id: 'a1', type: 'Explore', state: 'working', tool: 'Grep', startedAt: '2026-10-26T10:00:00.000Z', lastAt: '2026-10-26T10:00:00.001Z' }]);
+   });
+ 
+   it('도구 이름이 없거나 문자열이 아니면 무시한다(바깥에서 온 값)', () => {
+@@ -127,8 +127,8 @@ describe('서브에이전트', () => {
+     noteActivityHook(state, { hook_event_name: 'SubagentStart', agent_id: 'a2', agent_type: 'Explore' }, AT);
+     noteActivityHook(state, { hook_event_name: 'SubagentStop', agent_id: 'a1', agent_type: 'Explore' }, AT);
+     expect(activityView(state)?.subagents).toEqual([
+-      { id: 'a1', type: 'Explore', description: '훅 찾기', state: 'done' },
+-      { id: 'a2', type: 'Explore', description: '테스트 찾기', state: 'working' },
++      { id: 'a1', type: 'Explore', description: '훅 찾기', state: 'done', startedAt: '2026-10-26T10:00:00.000Z', lastAt: '2026-10-26T10:00:00.000Z' },
++      { id: 'a2', type: 'Explore', description: '테스트 찾기', state: 'working', startedAt: '2026-10-26T10:00:00.000Z', lastAt: '2026-10-26T10:00:00.000Z' },
+     ]);
+   });
+ 
+@@ -146,3 +146,64 @@ describe('서브에이전트', () => {
+     expect(activityView(state)?.subagents).toHaveLength(30);
+   });
+ });
++
++describe('시각(#933): 몇 분째, 도구가 도는 중, 마지막 소식', () => {
++  const iso = (ms: number) => new Date(ms).toISOString();
++
++  it('요청이 시작되면 workingSince, 턴이 끝나거나 CLI가 내려가면 지운다', () => {
++    const state = newTerminalActivity();
++    noteTurnStarted(state, AT);
++    expect(activityView(state)?.workingSince).toBe(iso(AT));
++    noteTurnEnded(state, {}, AT + 60_000);
++    expect(activityView(state)?.workingSince).toBeUndefined();
++    noteTurnStarted(state, AT + 120_000);
++    noteCliEnded(state);
++    expect(activityView(state)?.workingSince).toBeUndefined();
++  });
++
++  it('도구 끝 훅(PostToolUse)을 받는 CLI에서는 now.running이 시작에 true, 끝에 false다', () => {
++    const state = newTerminalActivity();
++    // 끝 훅을 한 번도 받지 않은 CLI(Codex 등)는 도는 중인지 모르므로 running을 싣지 않는다
++    noteToolUse(state, { tool_name: 'Bash', tool_input: { command: 'pnpm test' } }, AT);
++    expect(activityView(state)?.now).not.toHaveProperty('running');
++    noteActivityHook(state, { hook_event_name: 'PostToolUse', tool_name: 'Bash' }, AT + 1000);
++    expect(activityView(state)?.now).toMatchObject({ tool: 'Bash', running: false });
++    noteToolUse(state, { tool_name: 'Bash', tool_input: { command: 'pnpm build' } }, AT + 2000);
++    expect(activityView(state)?.now).toMatchObject({ target: 'pnpm build', running: true, at: iso(AT + 2000) });
++    noteActivityHook(state, { hook_event_name: 'PostToolUseFailure', tool_name: 'Bash' }, AT + 3000);
++    expect(activityView(state)?.now).toMatchObject({ running: false });
++  });
++
++  it('다른 도구의 끝 훅은 지금 도는 도구를 끝내지 않는다', () => {
++    const state = newTerminalActivity();
++    noteActivityHook(state, { hook_event_name: 'PostToolUse', tool_name: 'Read' }, AT);
++    noteToolUse(state, { tool_name: 'Bash', tool_input: { command: 'pnpm test' } }, AT + 1000);
++    noteActivityHook(state, { hook_event_name: 'PostToolUse', tool_name: 'Read' }, AT + 2000);
++    expect(activityView(state)?.now).toMatchObject({ tool: 'Bash', running: true });
++  });
++
++  it('lastAt은 훅마다 갱신되고 상태 줄 갱신은 활동으로 치지 않는다', () => {
++    const state = newTerminalActivity();
++    noteTurnStarted(state, AT);
++    noteToolUse(state, { tool_name: 'Read', tool_input: { file_path: 'a.ts' } }, AT + 5000);
++    expect(activityView(state)?.lastAt).toBe(iso(AT + 5000));
++    noteStatusline(state, { context_window: { used_percentage: 10 } });
++    expect(activityView(state)?.lastAt).toBe(iso(AT + 5000));
++    noteActivityHook(state, { hook_event_name: 'TaskCreated', task_id: 't1', task_subject: '테스트' }, AT + 9000);
++    expect(activityView(state)?.lastAt).toBe(iso(AT + 9000));
++  });
++
++  it('서브에이전트 행의 startedAt·lastAt: 시작, 그 안의 도구, 도구 끝, 멈춤에서 갱신', () => {
++    const state = newTerminalActivity();
++    noteActivityHook(state, { hook_event_name: 'SubagentStart', agent_id: 'a1', agent_type: 'Explore' }, AT);
++    expect(activityView(state)?.subagents?.[0]).toMatchObject({ startedAt: iso(AT), lastAt: iso(AT) });
++    noteToolUse(state, { agent_id: 'a1', tool_name: 'Grep', tool_input: { pattern: 'x' } }, AT + 4000);
++    expect(activityView(state)?.subagents?.[0]).toMatchObject({ startedAt: iso(AT), lastAt: iso(AT + 4000), tool: 'Grep' });
++    noteActivityHook(state, { hook_event_name: 'PostToolUse', agent_id: 'a1', tool_name: 'Grep' }, AT + 6000);
++    expect(activityView(state)?.subagents?.[0]).toMatchObject({ lastAt: iso(AT + 6000) });
++    // 서브에이전트 안의 도구 끝은 메인의 지금 하는 일을 건드리지 않는다
++    expect(activityView(state)?.now).toBeUndefined();
++    noteActivityHook(state, { hook_event_name: 'SubagentStop', agent_id: 'a1' }, AT + 8000);
++    expect(activityView(state)?.subagents?.[0]).toMatchObject({ state: 'done', lastAt: iso(AT + 8000) });
++  });
++});
+diff --git a/apps/studio/lib/server/terminal-activity.ts b/apps/studio/lib/server/terminal-activity.ts
+index 94648481..70903c92 100644
+--- a/apps/studio/lib/server/terminal-activity.ts
++++ b/apps/studio/lib/server/terminal-activity.ts
+@@ -5,6 +5,7 @@
+  *  - context: 문맥 창을 얼마나 썼는가(Claude 상태 줄 입력의 context_window)
+  *  - lastMessage: 턴 끝의 마지막 답 한 줄
+  *  - subagents: 서브에이전트 인스턴스마다 한 행(SubagentStart/SubagentStop)
++ *  - workingSince·lastAt·now.running·서브에이전트의 startedAt·lastAt(#933): 몇 분째 일하는지, 도구가 도는 중인지, 마지막 소식
+  *
+  * 문서에 적힌 훅 입력과 상태 줄 입력만 읽는다. 대화 기록 파일(JSONL)처럼 문서에 없는 꼴은 읽지 않는다.
+  * 값은 바깥(CLI)에서 온 것이라 꼴을 확인하고 길이를 자른다. 판정에 쓰지 않는다 — 화면용이다.
+@@ -31,6 +32,11 @@ export interface ActivityNow {
+   target?: string;
+   /** 도구를 쓰기 시작한 시각(ISO) */
+   at: string;
++  /**
++   * 도구가 아직 끝나지 않았다(#933). 도구 끝 훅(PostToolUse)을 한 번이라도 받은 CLI에서만 싣는다 —
++   * 끝 훅을 보내지 않는 CLI는 도는 중인지 알 수 없다
++   */
++  running?: boolean;
+ }
+ export interface ActivityTodos {
+   done: number;
+@@ -50,6 +56,10 @@ export interface ActivitySubagent {
+   description?: string;
+   state: 'working' | 'done';
+   tool?: string;
++  /** 시작한 시각(ISO, #933) */
++  startedAt?: string;
++  /** 마지막 소식(시작, 그 안의 도구, 도구 끝, 멈춤)의 시각(ISO, #933) */
++  lastAt?: string;
+ }
+ /** `/api/agents` 항목에 싣는 꼴 */
+ export interface TerminalActivityView {
+@@ -58,6 +68,10 @@ export interface TerminalActivityView {
+   context?: ActivityContext;
+   lastMessage?: string;
+   subagents?: ActivitySubagent[];
++  /** 지금 요청(턴)을 시작한 시각(#933). 작업 중일 때만 */
++  workingSince?: string;
++  /** 마지막 훅의 시각(#933). 상태 줄 갱신은 치지 않는다 */
++  lastAt?: string;
+ }
+ 
+ type TodoStatus = 'pending' | 'in_progress' | 'completed';
+@@ -75,6 +89,10 @@ export interface TerminalActivity {
+   subagents: Map<string, ActivitySubagent>;
+   /** 메인이 Agent 도구로 띄운 서브에이전트의 설명. SubagentStart가 같은 종류의 것을 앞에서부터 가져간다 */
+   pending: Array<{ type: string; description: string }>;
++  workingSince?: string;
++  lastAt?: string;
++  /** 도구 끝 훅을 받은 적이 있다. 그때부터 now.running을 싣는다(#933) */
++  seesToolEnd?: boolean;
+ }
+ 
+ export function newTerminalActivity(): TerminalActivity {
+@@ -164,14 +182,19 @@ function noteTodoTool(state: TerminalActivity, tool: string, input: unknown): vo
+ export function noteToolUse(state: TerminalActivity, input: Input, at: number): void {
+   const tool = clean(text(input.tool_name), LABEL_CHARS);
+   if (!tool) return;
++  const iso = new Date(at).toISOString();
++  state.lastAt = iso;
+   const agentId = text(input.agent_id);
+   if (agentId) {
+     const subagent = state.subagents.get(agentId);
+-    if (subagent) subagent.tool = tool;
++    if (subagent) {
++      subagent.tool = tool;
++      subagent.lastAt = iso;
++    }
+     return;
+   }
+   const target = toolTarget(tool, input.tool_input, text(input.cwd));
+-  state.now = { tool, ...(target ? { target } : {}), at: new Date(at).toISOString() };
++  state.now = { tool, ...(target ? { target } : {}), at: iso, running: true };
+   noteTodoTool(state, tool, input.tool_input);
+   if (tool === 'Agent' || tool === 'Task') {
+     const args = isObject(input.tool_input) ? input.tool_input : {};
+@@ -183,23 +206,41 @@ export function noteToolUse(state: TerminalActivity, input: Input, at: number):
+ 
+ /** 지켜보는 훅 하나(도구의 끝, 서브에이전트의 시작·끝, 할 일의 생김·끝남). 모르는 훅은 무시한다 */
+ export function noteActivityHook(state: TerminalActivity, input: Input, at: number): void {
++  const iso = new Date(at).toISOString();
+   switch (input.hook_event_name) {
+     case 'PreToolUse':
+       noteToolUse(state, input, at);
+       return;
++    case 'PostToolUse':
++    case 'PostToolUseFailure': {
++      // 도구가 끝났다(#933). 서브에이전트 안의 도구면 그 서브에이전트의 소식, 메인이면 지금 도는 같은 도구를 끝낸다
++      state.lastAt = iso;
++      state.seesToolEnd = true;
++      const agentId = text(input.agent_id);
++      if (agentId) {
++        const subagent = state.subagents.get(agentId);
++        if (subagent) subagent.lastAt = iso;
++        return;
++      }
++      if (state.now && state.now.tool === clean(text(input.tool_name), LABEL_CHARS)) state.now.running = false;
++      return;
++    }
+     case 'SubagentStart': {
+       const id = clean(text(input.agent_id), LABEL_CHARS);
+       if (!id || state.subagents.has(id) || state.subagents.size >= SUBAGENT_LIMIT) return;
+       const type = clean(text(input.agent_type), LABEL_CHARS) ?? 'subagent';
+       const index = state.pending.findIndex((entry) => entry.type === type);
+       const description = index >= 0 ? state.pending.splice(index, 1)[0]!.description : undefined;
+-      state.subagents.set(id, { id, type, ...(description ? { description } : {}), state: 'working' });
++      state.subagents.set(id, { id, type, ...(description ? { description } : {}), state: 'working', startedAt: iso, lastAt: iso });
++      state.lastAt = iso;
+       return;
+     }
+     case 'SubagentStop': {
+       const subagent = state.subagents.get(text(input.agent_id) ?? '');
+       if (!subagent) return;
+       subagent.state = 'done';
++      subagent.lastAt = iso;
++      state.lastAt = iso;
+       delete subagent.tool;
+       return;
+     }
+@@ -207,6 +248,7 @@ export function noteActivityHook(state: TerminalActivity, input: Input, at: numb
+       const id = text(input.task_id);
+       const label = clean(text(input.task_subject), LABEL_CHARS);
+       if (!label || state.todos.length >= TODO_LIMIT || (id && state.todos.some((todo) => todo.id === id))) return;
++      state.lastAt = iso;
+       state.todos = [...state.todos, { ...(id ? { id } : {}), label, status: 'pending' }];
+       return;
+     }
+@@ -214,6 +256,7 @@ export function noteActivityHook(state: TerminalActivity, input: Input, at: numb
+       const id = text(input.task_id);
+       const todo = id ? state.todos.find((candidate) => candidate.id === id) : undefined;
+       if (todo) todo.status = 'completed';
++      state.lastAt = iso;
+       return;
+     }
+     default:
+@@ -233,17 +276,21 @@ export function noteStatusline(state: TerminalActivity, input: Input): void {
+   state.context = { usedPct, ...(used !== undefined ? { used } : {}), ...(size !== undefined ? { size } : {}) };
+ }
+ 
+-/** 새 요청이 왔다. 지금 하는 일을 지우고, 다 끝낸 할 일 목록과 끝난 서브에이전트를 비운다 */
+-export function noteTurnStarted(state: TerminalActivity): void {
++/** 새 요청이 왔다. 지금 하는 일을 지우고, 다 끝낸 할 일 목록과 끝난 서브에이전트를 비운다. 이때부터 몇 분째인지 센다(#933) */
++export function noteTurnStarted(state: TerminalActivity, at: number = Date.now()): void {
+   delete state.now;
++  state.workingSince = new Date(at).toISOString();
++  state.lastAt = state.workingSince;
+   if (state.todos.length > 0 && state.todos.every((todo) => todo.status === 'completed')) state.todos = [];
+   for (const [id, subagent] of state.subagents) if (subagent.state === 'done') state.subagents.delete(id);
+   state.pending = [];
+ }
+ 
+ /** 턴이 끝났다(Stop). 지금 하는 일을 지우고 마지막 답을 남긴다 */
+-export function noteTurnEnded(state: TerminalActivity, input: Input): void {
++export function noteTurnEnded(state: TerminalActivity, input: Input, at: number = Date.now()): void {
+   delete state.now;
++  delete state.workingSince;
++  state.lastAt = new Date(at).toISOString();
+   const message = clean(text(input.last_assistant_message), MESSAGE_CHARS);
+   if (message) state.lastMessage = message;
+ }
+@@ -251,6 +298,7 @@ export function noteTurnEnded(state: TerminalActivity, input: Input): void {
+ /** CLI가 끝났다. 지금 하는 일을 지운다(할 일·마지막 답은 남긴다) */
+ export function noteCliEnded(state: TerminalActivity): void {
+   delete state.now;
++  delete state.workingSince;
+   for (const subagent of state.subagents.values()) subagent.state = 'done';
+ }
+ 
+@@ -260,15 +308,23 @@ export function activityView(state: TerminalActivity | undefined): TerminalActiv
+   const todos = state.todos.length > 0 ? todoSummary(state.todos) : undefined;
+   const subagents = [...state.subagents.values()].map((subagent) => ({ ...subagent }));
+   const view: TerminalActivityView = {
+-    ...(state.now ? { now: { ...state.now } } : {}),
++    ...(state.now ? { now: nowView(state.now, state.seesToolEnd === true) } : {}),
+     ...(todos ? { todos } : {}),
+     ...(state.context ? { context: { ...state.context } } : {}),
+     ...(state.lastMessage ? { lastMessage: state.lastMessage } : {}),
+     ...(subagents.length > 0 ? { subagents } : {}),
++    ...(state.workingSince ? { workingSince: state.workingSince } : {}),
++    ...(state.lastAt ? { lastAt: state.lastAt } : {}),
+   };
+   return Object.keys(view).length > 0 ? view : undefined;
+ }
+ 
++/** 도구 끝 훅을 받은 적이 없는 CLI에서는 running을 싣지 않는다(#933) */
++function nowView(now: ActivityNow, seesToolEnd: boolean): ActivityNow {
++  const { running, ...rest } = now;
++  return seesToolEnd && running !== undefined ? { ...rest, running } : rest;
++}
++
+ function todoSummary(todos: readonly TodoItem[]): ActivityTodos {
+   const current = todos.find((todo) => todo.status === 'in_progress')?.label;
+   return { done: todos.filter((todo) => todo.status === 'completed').length, total: todos.length, ...(current ? { current } : {}) };
+diff --git a/apps/studio/lib/server/terminal-agents.ts b/apps/studio/lib/server/terminal-agents.ts
+index cfa770dd..42644b47 100644
+--- a/apps/studio/lib/server/terminal-agents.ts
++++ b/apps/studio/lib/server/terminal-agents.ts
+@@ -37,6 +37,10 @@ export interface TerminalAgentRow {
+   description?: string;
+   /** 서브에이전트가 지금 쓰는 도구(#920) */
+   tool?: string;
++  /** 서브에이전트가 시작한 시각(ISO, #933). 훅으로 인스턴스를 알 때만 */
++  startedAt?: string;
++  /** 서브에이전트의 마지막 소식 시각(ISO, #933) */
++  lastAt?: string;
+   tokens: AgentUsage;
+   /** 추정 비용. 단가도 CLI가 보고한 비용도 없으면 없다 */
+   costUsd?: number;
