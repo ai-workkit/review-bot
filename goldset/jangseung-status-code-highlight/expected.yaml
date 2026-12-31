@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: any-number-colored-as-status
+    path: apps/studio/lib/log-highlight.ts
+    start_line: 108
+    end_line: 111
+    category: correctness
+    note: 'HTTP 줄인지 보지 않고 세 자리 숫자를 상태 코드로 칠한다. 494 kB 같은 크기나 포트 숫자가 오류 색으로 보인다. 고친 커밋 7205e7fdb.'

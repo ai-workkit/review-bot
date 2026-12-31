@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: stale-flag-wins
+    path: crates/bt-app/src/app.rs
+    start_line: 362
+    end_line: 362
+    category: correctness
+    note: '다시 읽은 값이 false여도 예전에 살핀 값이 true면 암호 입력으로 본다. 창에 초점이 없는 동안 끝난 암호 입력이 남아 평소 셸에서도 막대가 글을 숨긴다. 고친 커밋 8fec1ec88.'

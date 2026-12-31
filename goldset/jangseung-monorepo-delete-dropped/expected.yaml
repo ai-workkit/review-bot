@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: delete-checked-at-wrong-root
+    path: apps/studio/lib/server/task-plans.ts
+    start_line: 180
+    end_line: 180
+    category: correctness
+    note: '체크포인트의 파일 목록은 프로젝트 폴더 기준인데 작업 폴더 기준으로 있는지 본다. 모노레포 하위 폴더 세션에서는 지울 파일이 없다고 판단해 삭제가 조용히 빠진다. 고친 커밋 8c88be920.'

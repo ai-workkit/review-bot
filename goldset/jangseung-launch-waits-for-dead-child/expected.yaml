@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: dead-child-not-detected
+    path: apps/cli/src/commands/launch.ts
+    start_line: 197
+    end_line: 203
+    category: error-handling
+    note: '띄운 프로세스가 살아 있는지 보지 않고 응답만 기다린다. 자식이 바로 죽어도 제한 시간(90초)이 다 지나야 실패를 알린다. 고친 커밋 8aae9acee.'

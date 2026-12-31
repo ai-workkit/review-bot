@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: equalize-undone-on-release
+    path: crates/bt-app/src/app.rs
+    start_line: 3601
+    end_line: 3606
+    category: correctness
+    note: '두 번째 누름이 칸을 고르게 하면서 끌기도 시작하고, 끌기에 움직임 문턱이 없다. 단추를 놓을 때 오는 같은 자리의 이동 사건이 비율을 마우스 자리로 되돌린다. 고친 커밋 25fd4e89a.'

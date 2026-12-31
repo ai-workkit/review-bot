@@ -1,0 +1,109 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 8f7d2d55..123aa58a 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -4,6 +4,10 @@
+ 
+ ## 아직 릴리스하지 않음
+ 
++### 수정
++
++- `studio desk`에서 사이드바를 ↑↓로 고르다가 다시 누른 `Ctrl-b`가 칸으로 넘어가 다음 글자가 CLI 입력이 되던 것을 고쳤습니다. 고르는 중의 `Ctrl-b`는 새 앞글쇠로 보고, 아래 줄에 고르는 중임을 보입니다(#855).
++
+ ### 추가
+ 
+ - 작업·격자·비교·작업 분해·계정 화면 맨 위에 같은 탭 줄을 두어 서로 오갑니다(주소와 화면 내용은 그대로입니다). 화면마다 따로 있던 "개발 화면으로"·"작업 목록" 단추는 탭 줄 끝의 "개발 화면으로"로 합쳤습니다. 세션 화면 머리에는 "작업 화면" 링크와 이 세션의 토큰 합이 보이고, 세션 터미널을 쓸 수 있으면 작업 화면 맨 위에 `pnpm studio desk` 안내가 나옵니다(ADR-184, #848).
+diff --git a/apps/cli/src/desk/keys.test.ts b/apps/cli/src/desk/keys.test.ts
+index 7746d836..c75f1aae 100644
+--- a/apps/cli/src/desk/keys.test.ts
++++ b/apps/cli/src/desk/keys.test.ts
+@@ -23,6 +23,21 @@ describe('키 처리', () => {
+     expect(effects).toEqual([{ type: 'input', id: 'a', data: '\x02' }]);
+   });
+ 
++  it('사이드바를 ↑↓로 고르는 중에 다시 누른 Ctrl-b는 칸으로 보내지 않고 새 앞글쇠로 본다(#855)', () => {
++    const state = withItems({ layout: 2, slots: ['a', 'b', undefined, undefined] });
++    const { state: next, effects } = handleInput(state, '\x02\x1b[B\x022');
++    expect(effects).toEqual([]);
++    expect(next.focus).toBe(1);
++    expect(next.selected).toBe(1);
++    expect(next.prefix).toBe(false);
++  });
++
++  it('사이드바를 고르는 중에는 아래 줄에 그 사실을 알린다(#855)', () => {
++    const { state: next } = handleInput(withItems(), '\x02\x1b[B');
++    expect(next.prefix).toBe(true);
++    expect(next.message).toContain('사이드바');
++  });
++
+   it('Ctrl-b 앞뒤의 글자는 나눠서 보내고, 명령 글쇠는 보내지 않는다', () => {
+     const state = withItems({ layout: 2, slots: ['a', 'b', undefined, undefined] });
+     const { state: next, effects } = handleInput(state, 'x\x022y');
+diff --git a/apps/cli/src/desk/keys.ts b/apps/cli/src/desk/keys.ts
+index 48b4f0e0..badc5fae 100644
+--- a/apps/cli/src/desk/keys.ts
++++ b/apps/cli/src/desk/keys.ts
+@@ -2,7 +2,7 @@
+  * desk의 키 처리. 상태와 받은 글자로 다음 상태와 할 일(effects)을 돌려주는 순수 함수다 — 네트워크·화면은 desk.ts가 한다.
+  *
+  * 앞글쇠는 Ctrl-b(tmux·herdr와 같다). 앞글쇠가 없으면 친 글자는 고른 칸의 CLI로 그대로 간다.
+- * 앞글쇠 다음: 숫자(칸 고르기), ↑↓(사이드바, 앞글쇠가 이어진다), Enter(고른 세션을 칸에 열기), n(새 요청), l(칸 수), x(칸 비우기), q(나가기),
++ * 앞글쇠 다음: 숫자(칸 고르기), ↑↓(사이드바, 앞글쇠가 이어지고 그동안 Ctrl-b는 새 앞글쇠다), Enter(고른 세션을 칸에 열기), n(새 요청), l(칸 수), x(칸 비우기), q(나가기),
+  * Ctrl-b(Ctrl-b를 CLI로). 새 요청 입력 중에는 글자가 입력으로 간다
+  */
+ import type { PaneLayout } from './screen';
+@@ -18,6 +18,8 @@ const DOWN_APP = '\x1bOB';
+ const LAYOUTS: readonly PaneLayout[] = [1, 2, 4];
+ /** 칸 자리 수(4칸 배치까지) */
+ export const SLOT_COUNT = 4;
++/** 사이드바를 고르는 중의 안내 */
++const BROWSING = '사이드바 고르는 중: ↑↓로 옮기고 Enter로 칸에 엽니다. 다른 글쇠는 Ctrl-b 다음과 같습니다';
+ 
+ export interface PromptState {
+   step: 'project' | 'request';
+@@ -41,6 +43,8 @@ export interface DeskState {
+   slots: Array<string | undefined>;
+   focus: number;
+   prefix: boolean;
++  /** 앞글쇠 뒤 ↑↓로 사이드바를 고르는 중. 이때 다시 누른 Ctrl-b는 칸으로 보내지 않고 새 앞글쇠로 본다(#855) */
++  browsing?: boolean;
+   prompt?: PromptState;
+   message?: string;
+ }
+@@ -109,9 +113,11 @@ export function handleInput(start: DeskState, input: string): { state: DeskState
+ }
+ 
+ function commandKey(state: DeskState, key: string, effects: Effect[]): DeskState {
+-  const done = { ...state, prefix: false };
++  const done = { ...state, prefix: false, browsing: false, ...(state.message === BROWSING ? { message: undefined } : {}) };
+   const sessions = deskSessions(state.items);
+   if (key === PREFIX) {
++    // 사이드바를 고르다가 습관대로 다시 누른 Ctrl-b는 새 앞글쇠다. 칸으로 보내면 다음 글자가 CLI 입력이 된다
++    if (state.browsing) return { ...state, prefix: true, browsing: false, message: undefined };
+     const id = state.slots[state.focus];
+     if (id) effects.push({ type: 'input', id, data: PREFIX });
+     return done;
+@@ -120,8 +126,8 @@ function commandKey(state: DeskState, key: string, effects: Effect[]): DeskState
+     const slot = Number(key) - 1;
+     return slot < state.layout ? { ...done, focus: slot } : done;
+   }
+-  if (key === UP || key === UP_APP) return { ...state, selected: Math.max(0, state.selected - 1) };
+-  if (key === DOWN || key === DOWN_APP) return { ...state, selected: Math.max(0, Math.min(sessions.length - 1, state.selected + 1)) };
++  if (key === UP || key === UP_APP) return { ...state, browsing: true, message: BROWSING, selected: Math.max(0, state.selected - 1) };
++  if (key === DOWN || key === DOWN_APP) return { ...state, browsing: true, message: BROWSING, selected: Math.max(0, Math.min(sessions.length - 1, state.selected + 1)) };
+   if (key === '\r' || key === '\n') {
+     const item = sessions[state.selected];
+     if (!item) return done;
+diff --git a/docs/getting-started.md b/docs/getting-started.md
+index 13c2971b..72765e1f 100644
+--- a/docs/getting-started.md
++++ b/docs/getting-started.md
+@@ -308,7 +308,7 @@ pnpm studio agent examples/orders \
+ | 키 | 하는 일 |
+ |---|---|
+ | `Ctrl-b` `1`~`4` | 칸 고르기 |
+-| `Ctrl-b` `↑` `↓` | 사이드바에서 세션 고르기(이어서 ↑↓를 더 눌러도 됩니다) |
++| `Ctrl-b` `↑` `↓` | 사이드바에서 세션 고르기(이어서 ↑↓를 더 눌러도 됩니다. 고르는 중에 다시 누른 `Ctrl-b`는 칸으로 가지 않고 새 `Ctrl-b`로 봅니다) |
+ | `Ctrl-b` `Enter` | 고른 세션을 고른 칸에 열기 |
+ | `Ctrl-b` `n` | 새 요청: 프로젝트와 요청을 쓰면 어느 AI로 갈지 미리 보이고, `Tab`으로 이번만 다른 AI를 고릅니다. `Enter`로 보내면 그 AI의 터미널이 칸에 열립니다 |
+ | `Ctrl-b` `l` | 칸 수 1 → 2 → 4 |

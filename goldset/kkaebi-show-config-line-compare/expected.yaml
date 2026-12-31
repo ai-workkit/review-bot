@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: changed-key-hidden
+    path: crates/bt-app/src/cliact.rs
+    start_line: 242
+    end_line: 247
+    category: correctness
+    note: '키가 아니라 줄 단위로 기본값과 견준다. 여러 줄인 키의 일부 줄이 기본과 같으면 빠지고, 지운 키는 아예 보이지 않는다. 고친 커밋 6c56555b4.'

@@ -1,0 +1,104 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 750c481..c021865 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -4,6 +4,8 @@
+ 
+ ## [아직 릴리스하지 않음]
+ 
++- Cmd를 누른 채 올린 링크에서, 글자에 이미 곧은 밑줄이 있으면 이중 밑줄로 그려 링크를 구분합니다(Ghostty `renderer/generic.zig`의 규칙). 그 밖의 모양(이중·물결·점·파선)과 밑줄 없는 칸은 지금처럼 곧은 밑줄이고, 숨김(SGR 8) 칸은 링크여도 밑줄을 그리지 않습니다. **기본 동작이 바뀝니다**(전에는 모두 곧은 밑줄, 숨김 칸에도 그었음). 모양을 고르는 규칙은 단위 테스트로 확인했고, Cmd를 누르고 올리는 것은 실제 창에서 보지 않았습니다. #288
++
+ ## [0.21.0] - 2026-11-10
+ 
+ 글자 꾸밈과 macOS 앱 통합. Ghostty처럼 밑줄 다섯 모양·밑줄 색·윗줄을 그리고, 받기만 하던 macOS 키(`right-click-action = context-menu`, `macos-titlebar-proxy-icon`, `macos-dock-drop-behavior`)를 채웠습니다.
+diff --git a/README.md b/README.md
+index 59c9160..8c74c44 100644
+--- a/README.md
++++ b/README.md
+@@ -41,7 +41,7 @@ open ~/Applications/b-terminal.app
+ | Cmd-K | 화면 지우기 |
+ | Cmd-Shift-, | 설정 다시 읽기 |
+ | (전역, 직접 묶음) | 퀵 터미널: `keybind = global:ctrl+backquote=toggle_quick_terminal`이면 어느 앱에서든 Ctrl-` 로 화면 가장자리에서 미끄러져 나오는 창을 보였다 숨김(`quick-terminal-position` 등) |
+-| Cmd-클릭 | 링크 열기(Cmd를 누르면 URL·OSC 8 링크에 밑줄과 실제 주소가 보입니다) |
++| Cmd-클릭 | 링크 열기(Cmd를 누르면 URL·OSC 8 링크에 밑줄과 실제 주소가 보입니다. 이미 밑줄 친 글은 이중 밑줄) |
+ | 마우스 끌기, 두 번·세 번 누르기 | 글자·단어·줄 고르기(앱이 마우스를 쓰면 Shift를 누른 채로) |
+ 
+ 모든 키는 설정의 `keybind`로 바꿀 수 있습니다([docs/configuration.md](docs/configuration.md#키-묶음)).
+diff --git a/crates/bt-app/src/app.rs b/crates/bt-app/src/app.rs
+index 71bd640..7d98f9a 100644
+--- a/crates/bt-app/src/app.rs
++++ b/crates/bt-app/src/app.rs
+@@ -4507,12 +4507,13 @@ impl App {
+             .map(|v| {
+                 let screen = &v.screen;
+                 let mut cells = to_draw_cells(screen, &theme);
+-                // Cmd를 누른 채 올라간 링크에 밑줄
++                // Cmd를 누른 채 올라간 링크에 밑줄. 이미 곧은 밑줄이면 이중(#288)
+                 if let Some((_, hit)) = hover.as_ref().filter(|(h, _)| *h == v.id) {
+                     for sp in &hit.spans {
+                         for c in sp.start..sp.end.min(screen.cols) {
+-                            if let Some(cell) = cells.get_mut(sp.row * screen.cols + c) {
+-                                cell.underline = bt_render::Underline::Single;
++                            let i = sp.row * screen.cols + c;
++                            if let (Some(cell), Some(src)) = (cells.get_mut(i), screen.cells.get(i)) {
++                                cell.underline = link_underline(src.flags);
+                             }
+                         }
+                     }
+@@ -5051,6 +5052,18 @@ fn underline_of(f: CellFlags) -> bt_render::Underline {
+     }
+ }
+ 
++/// Cmd를 누른 채 올라간 링크 칸의 밑줄 모양(#288). Ghostty renderer/generic.zig 3245~3258줄:
++/// 글자의 밑줄이 곧은 줄이면 이중으로 그려 링크를 구분하고, 그 밖(없음·이중·물결·점·파선)은 곧은 줄.
++/// 숨김(SGR 8) 칸은 Ghostty처럼 꾸밈을 그리지 않는다
++fn link_underline(f: CellFlags) -> bt_render::Underline {
++    use bt_render::Underline;
++    match underline_of(f) {
++        _ if f.contains(CellFlags::HIDDEN) => Underline::None,
++        Underline::Single => Underline::Double,
++        _ => Underline::Single,
++    }
++}
++
+ /// 화면 값을 렌더러 셀로. 찾기에 맞은 칸은 여기서 색을 바꾼다(`search-*` 색, 지금 고른 곳은 `search-selected-*`)
+ pub fn to_draw_cells(s: &Screen, theme: &bt_core::Theme) -> Vec<DrawCell> {
+     let mut cells: Vec<DrawCell> = s
+@@ -5947,6 +5960,37 @@ fn apply_hidden_from_dock(hidden: bt_core::config::MacHidden) {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++
++    #[test]
++    fn hovered_link_underline_is_double_only_over_a_single_underline_like_ghostty() {
++        use bt_render::Underline as U;
++        let f = |flags: &[CellFlags]| flags.iter().fold(CellFlags::empty(), |a, &b| a | b);
++        assert_eq!(link_underline(f(&[])), U::Single, "밑줄 없는 칸은 곧은 줄");
++        assert_eq!(
++            link_underline(f(&[CellFlags::UNDERLINE])),
++            U::Double,
++            "곧은 밑줄 칸은 이중"
++        );
++        for shape in [
++            CellFlags::DOUBLE_UNDERLINE,
++            CellFlags::UNDERCURL,
++            CellFlags::DOTTED_UNDERLINE,
++            CellFlags::DASHED_UNDERLINE,
++        ] {
++            // 엔진은 모양 밑줄에도 UNDERLINE을 함께 켠다
++            assert_eq!(
++                link_underline(f(&[CellFlags::UNDERLINE, shape])),
++                U::Single,
++                "{shape:?}"
++            );
++        }
++        assert_eq!(
++            link_underline(f(&[CellFlags::HIDDEN, CellFlags::UNDERLINE])),
++            U::None,
++            "숨김 칸은 링크여도 꾸밈 없음"
++        );
++        assert_eq!(link_underline(f(&[CellFlags::HIDDEN])), U::None);
++    }
+     use bt_term::search::SearchStatus;
+ 
+     #[test]

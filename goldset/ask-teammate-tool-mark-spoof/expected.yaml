@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: long-blank-looks-like-new-line
+    path: crates/client/src/bin/askt/ask.rs
+    start_line: 675
+    end_line: 676
+    category: security
+    note: 'AI 문장의 표시 글자만 바꾸고 이어진 빈칸은 그대로 둔다. 긴 빈칸 뒤의 글이 접혀 새 줄처럼 보이고, 바꾼 글자 ◇도 ◆와 비슷해 도구가 붙인 줄을 흉내 낼 수 있다. 고친 커밋 2c5cb8031.'

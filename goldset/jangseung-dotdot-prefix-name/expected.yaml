@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: dotdot-prefix-treated-outside
+    path: packages/agent/pi/bstudio-policy.ts
+    start_line: 58
+    end_line: 58
+    category: correctness
+    note: 'startsWith(''..'')로만 봐서 ''..''로 시작하는 프로젝트 안의 파일 이름(예: ..notes.md)도 프로젝트 밖이라며 거절한다. ''..'' 자체이거나 ''../''로 시작하는지 봐야 한다. 고친 커밋 2fbb94564.'

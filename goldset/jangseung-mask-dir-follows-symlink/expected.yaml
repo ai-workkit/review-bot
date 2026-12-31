@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: cleanup-through-symlink
+    path: packages/sandbox/src/docker/git-mask.ts
+    start_line: 170
+    end_line: 171
+    category: security
+    note: '빈 폴더 자리에 폴더를 가리키는 심볼릭 링크가 있으면 readdir가 링크를 따라가 링크가 가리키는 호스트 폴더의 내용을 재귀로 지운다. 고친 커밋 4f1bc0662.'

@@ -1,0 +1,128 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 4275602..4a54936 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -4,6 +4,8 @@
+ 
+ ## [아직 릴리스하지 않음]
+ 
++- 암호 입력 중(`read -s`, `sudo` 등)에 줄바꿈이 든 글을 붙여넣으면 확인 막대가 클립보드 글 대신 줄 수와 "암호 입력 중이라 내용은 숨깁니다"만 보입니다(Ghostty #15114와 같은 동작). 판단은 붙여넣기를 요청한 때 고른 칸의 암호 표시(마지막으로 살핀 값과 요청 직전에 다시 읽은 값 중 하나라도 참이면)로 하고 막대가 떠 있는 동안은 다시 만들지 않습니다. 순수 함수와 시험만 확인했고 실제 창에서는 확인하지 않았습니다 (#508)
++
+ ## [0.58.0] - 2026-11-14
+ 
+ 한글 조합 확정. 한국어 입력기로 조합하는 중에 창·칸이 포커스를 잃어도 조합 글자를 잃지 않습니다. 마일스톤 0.58.
+diff --git a/SECURITY.md b/SECURITY.md
+index d29c451..f96fa57 100644
+--- a/SECURITY.md
++++ b/SECURITY.md
+@@ -14,7 +14,7 @@
+ - **링크 열기**: 화면의 URL과 OSC 8 링크는 Cmd(Linux는 Ctrl)를 누른 채 누를 때만 엽니다. 누르기 전에 실제 주소를 창 왼쪽 아래에 보입니다. `http`·`https`와 이 컴퓨터에 실제로 있는 `file` 경로만 엽니다. 웹 주소는 사용자 정보(`…@다른호스트`), 보이지 않는 서식 문자, 비ASCII 호스트가 있으면 열지 않고, 주소 띠는 호스트를 자르지 않습니다. `file` 링크는 심볼릭 링크를 푼 실제 대상이 폴더이거나 알려진 문서(허용 목록)일 때만 열고, 그 밖의 파일과 앱 묶음은 Finder에서 보이기만 합니다. 주소는 셸을 거치지 않고 `open`에 인자로 넘깁니다. 설정으로 줄일 수 있습니다(ADR-015): `link-url = false`와 `link-osc8 = false`는 그 종류를 링크로 다루지 않아 열리는 것이 줄기만 합니다. `link-previews = false`는 주소 띠를 꺼서, OSC 8 링크처럼 보이는 글과 주소가 다를 수 있는 링크를 실제 주소를 보지 못한 채 열게 되므로 이 보장이 약해집니다(기본은 켜짐, 열기 검사는 그대로). `link-previews = osc8`은 글자가 곧 주소인 화면 글의 URL에만 띠를 빼므로 보장이 줄지 않습니다. 정규식으로 링크를 더하는 `link` 키는 Ghostty도 아직 쓰지 못해 받아도 무시합니다.
+ - **클립보드(OSC 52)**: 쓰기는 기본으로 허용합니다(Ghostty 기본과 같고, AI CLI의 `/copy`가 씁니다). 그래서 터미널에 찍힌 글이 클립보드를 바꿀 수 있습니다(1MiB까지). 붙여넣기 하이재킹을 줄이려고 **보고 있는 창의 고른 칸**(키 입력을 받는 칸)에서 온 쓰기만 받고, 받으면 창 안 오른쪽 아래에 알림 띠("클립보드에 복사됨: …")를 2.5초 띄웁니다. 뒤쪽 탭이나 화면을 나눈 옆 칸의 쓰기는 버리고 로그에 남깁니다. 끄려면 `clipboard-write = deny`. 읽기는 기본으로 묻습니다(`clipboard-read = ask`, Ghostty 기본과 같음, ADR-046). `allow`로 하면 터미널에 글을 찍을 수 있는 누구나 묻지 않고 클립보드를 읽을 수 있고, 아예 막으려면 `clipboard-read = deny`입니다. `clipboard-read`·`clipboard-write`를 `ask`로 하면 프로그램이 읽거나 쓰려 할 때마다 창 안 확인 막대로 묻습니다. 막대는 읽어 갈 글·쓸 글의 앞부분을 보이고, **Enter로는 허용되지 않으며** 장식 없는 `y`만(막대가 뜬 지 0.6초 뒤부터) 허용합니다. 막대는 하나만 띄우고 나머지 요청은 거절하며, 답할 때 그 칸이 아직 있고 보고 있는 칸일 때만(읽기는 읽기 전용이 아닐 때만) 따릅니다. 기본값은 읽기 `ask`, 쓰기 `allow`입니다(ADR-019, ADR-046).
+ - **kitty 클립보드 프로토콜(OSC 5522)과 붙여넣기 이벤트(모드 5522)**: 읽기는 `clipboard-read`, 쓰기는 `clipboard-write`와 "보고 있는 칸만" 규칙을 OSC 52와 똑같이 따르고(`ask`는 같은 확인 막대) 기본값도 같습니다. 패킷은 OSC 하나의 상한(8KiB)을 모으기 전에 보고, 쓰기 거래는 풀린 총 바이트(별칭 사본 포함)를 1MiB·`clipboard-write-limit-bytes` 중 작은 쪽으로, MIME 64개·별칭 64개·읽기 요청 MIME 4개·목록 16개로 막으며 모두 모으기 전에 봅니다. PTY로 가는 답에는 요청의 바이트를 그대로 넣지 않습니다(id는 `[a-zA-Z0-9-_+.]`만 남기고, MIME·암호는 base64로만). 모드 5522가 켜져 있으면 **사람이 붙여넣을 때만** 글 대신 종류 목록과 일회용 암호를 보냅니다(글은 읽지 않고 붙여넣기 보호·괄호 틀은 거치지 않습니다). 암호는 운영체제 난수(`/dev/urandom`)로 22글자를 만들고, 읽기 방향·표준 클립보드에 한 번만 쓰입니다(맞지 않는 방향·위치의 요청은 암호를 닳게 하지 않습니다). 난수를 못 얻으면 이벤트를 보내지 않습니다. 기본(`ask`)에서는 맞는 암호를 가진 읽기가 확인 막대 없이 읽힙니다. 읽히는 글은 사람이 방금 그 칸에 붙여넣으려던 글이라 붙여넣기와 같은 동의로 봅니다(ADR-046). `clipboard-read = deny`면 암호로도 읽을 수 없습니다. 일회용 허가와 목록 질의도 보는 칸·읽기 전용 검사를 지납니다(확인 막대만 건너뜁니다). 허가에는 유효 시간을 두지 않습니다(원문에 없음). 모드를 켜고 끄는 것, 암호, 쓰기 거래는 칸마다 따로이고 초기화(RIS)가 모드와 허가를 지웁니다(ADR-030).
+-- **붙여넣기**: 괄호 붙여넣기 모드에서는 글 안의 끝 표시(`ESC[201~`)와 ESC를 지워 붙여넣기 구간을 빠져나오지 못하게 합니다. 괄호 붙여넣기를 쓰지 않는 프로그램에 줄바꿈이 든 글을 붙여넣으면 줄 수와 첫 줄을 보이고 먼저 묻습니다(`clipboard-paste-protection`, ADR-011). 찍힌 글이 OSC 52로 클립보드에 여러 줄 명령을 심어도, 괄호 붙여넣기를 쓰지 않는 프로그램에서는 붙여넣는 순간 묻습니다. 괄호 붙여넣기를 쓰는 프로그램이 받은 글을 어떻게 다루는지는 그 프로그램에 달렸습니다. `btctl send`와 `text:` 키 묶음은 묻지 않습니다.
++- **붙여넣기**: 괄호 붙여넣기 모드에서는 글 안의 끝 표시(`ESC[201~`)와 ESC를 지워 붙여넣기 구간을 빠져나오지 못하게 합니다. 괄호 붙여넣기를 쓰지 않는 프로그램에 줄바꿈이 든 글을 붙여넣으면 줄 수와 첫 줄을 보이고 먼저 묻습니다(`clipboard-paste-protection`, ADR-011). 붙여넣기를 요청한 때 그 칸이 암호 입력 중이면(termios로 판단, 마지막으로 살핀 값과 요청 직전에 다시 읽은 값 중 하나라도 참이면) 첫 줄을 보이지 않고 줄 수만 보입니다. 화면 공유 중에 암호가 막대에 드러나지 않게 하려는 것이고, termios로 암호 입력을 알아채지 못하는 프로그램에서는 숨기지 못합니다. 찍힌 글이 OSC 52로 클립보드에 여러 줄 명령을 심어도, 괄호 붙여넣기를 쓰지 않는 프로그램에서는 붙여넣는 순간 묻습니다. 괄호 붙여넣기를 쓰는 프로그램이 받은 글을 어떻게 다루는지는 그 프로그램에 달렸습니다. `btctl send`와 `text:` 키 묶음은 묻지 않습니다.
+ - **화면을 파일로**(`write_scrollback_file`·`write_screen_file`·`write_selection_file`): 사람이 동작을 부를 때만 칸의 글을 파일로 씁니다. 제어 소켓과 같은 이 사용자 전용 폴더(0700, 링크·주인·권한 검사) 아래 `files`에 새 파일(0600, 이미 있는 이름이나 링크는 건너뜀)로 만들고, 앱이 끝날 때 지웁니다. 열 때는 셸을 거치지 않고 경로를 `open`에 인자로 넘깁니다. 앱이 비정상으로 끝나면 파일이 남을 수 있습니다.
+ - **VT 제한(ENQ·키보드 잠금·창 크기·그림·클립보드 상한)**: 터미널에 찍힌 글이 할 수 있는 일을 늘리는 설정은 모두 Ghostty처럼 기본이 꺼짐입니다. `vt-kam-allowed`가 켜지면 찍힌 글(`cat`한 파일 포함)이 그 탭의 키보드를 잠글 수 있습니다(탭 닫기와 앱 단축키는 PTY를 거치지 않아 됩니다). `vt-window-resize-allowed`가 켜지면 찍힌 글이 창 크기를 바꿀 수 있고, 40열 × 10행 아래로 줄이거나 화면보다 키우지는 못하며 탭이 둘 이상이거나 분할·퀵 터미널·전체 화면·최대화면 따르지 않습니다. `enquiry-response`의 글은 설정이 정하고 출력이 정하지 못하지만, 비어 있지 않으면 ENQ(0x05)를 찍는 것만으로 그 글이 프로그램 입력으로 들어갑니다. `image-storage-limit`·`clipboard-write-limit-bytes`는 낮추기만 안전합니다(클립보드는 1MiB 고정 상한을 넘기지 못합니다). `image-storage-limit`의 기본은 256MiB에서 Ghostty와 같은 320000000바이트로 늘었습니다(ADR-013).
+ - **CSI 질의(XTVERSION·DA1·DA2·`CSI 16 t`·`CSI 19 t`·모드 2048)**: 터미널은 이 질의들에 늘 답하고(Ghostty와 같음, 읽기 전용 칸 포함) 답은 PTY로 돌아가 프로그램의 입력이 됩니다. 답은 고정 바이트(`?62;22;52c`, `>1;10;0c`, `DCS > | b-terminal 버전 ST`)와 이 칸이 가진 숫자(칸 수·픽셀)뿐이고, 요청에서 온 바이트는 되돌려 넣지 않습니다. 그래서 찍힌 글이 셸이 명령으로 읽을 글을 만들 수는 없습니다(창 제목을 돌려보내는 제목 보고와 다름). 모드 2048은 켠 칸에서만 크기 바뀜마다 한 줄을 입력으로 보냅니다. 켜는 것은 그 칸의 프로그램(과 찍힌 글)이며, 크기 변화는 사용자가 창을 움직일 때만 일어납니다(ADR-022).
+diff --git a/crates/bt-app/src/app.rs b/crates/bt-app/src/app.rs
+index b43f045..ee8c028 100644
+--- a/crates/bt-app/src/app.rs
++++ b/crates/bt-app/src/app.rs
+@@ -342,15 +342,26 @@ fn pane_busy(
+     }
+ }
+ 
+-/// 줄바꿈이 든 붙여넣기를 물을 글(#109): 글이 든 줄 수와 첫 줄(제어 문자를 지우고 30칸까지)
+-fn paste_prompt(text: &str) -> String {
++/// 줄바꿈이 든 붙여넣기를 물을 글(#109): 글이 든 줄 수와 첫 줄(제어 문자를 지우고 30칸까지).
++/// 암호 입력 중(`password`)이면 글은 한 글자도 넣지 않고 줄 수만 보인다(#508)
++fn paste_prompt(text: &str, password: bool) -> String {
+     let mut lines = text.split(['\n', '\r']).filter(|l| !l.trim().is_empty());
+     let first = lines.next().unwrap_or("");
+     let n = 1 + lines.count();
++    if password {
++        return format!("붙여넣을 글({n}줄)의 줄바꿈이 바로 실행될 수 있습니다. 암호 입력 중이라 내용은 숨깁니다");
++    }
+     let first = bt_render::truncate(bt_core::proto::printable(first).trim(), 30);
+     format!("붙여넣을 글({n}줄)의 줄바꿈이 바로 실행될 수 있습니다: {first}")
+ }
+ 
++/// 붙여넣기를 요청한 때 암호 입력으로 볼지(Ghostty #15114): 칸에 적어 둔 마지막 살핀 값과 요청 직전에 termios를 다시
++/// 읽은 값 중 하나라도 참이면 참. 살핌 주기(200ms) 사이에 켜진 암호 프롬프트를 놓치지 않으려는 것이고, 못 읽으면(`None`)
++/// 마지막 살핀 값만 본다
++fn paste_hidden(flag: bool, rechecked: Option<bool>) -> bool {
++    flag || rechecked == Some(true)
++}
++
+ /// 퀵 창 움직임의 한 프레임(약 120Hz)
+ const QUICK_FRAME: Duration = Duration::from_millis(8);
+ 
+@@ -2289,11 +2300,13 @@ impl App {
+             }
+         }
+         let (id, bracketed) = (t.id, t.session.modes().bracketed_paste);
++        // 요청한 때의 암호 상태. 막대가 떠 있는 동안 바뀌어도 막대 글은 다시 만들지 않는다
++        let password = paste_hidden(t.password, t.session.password_input());
+         if !self.config.paste_protection || bt_term::paste_is_safe(&text, bracketed, self.config.paste_bracketed_safe) {
+             self.paste_into(id, &text);
+             return;
+         }
+-        let message = paste_prompt(&text);
++        let message = paste_prompt(&text, password);
+         self.ask(Pending::Paste { pane: id, text }, message, "붙여넣기");
+     }
+ 
+@@ -7582,14 +7595,38 @@ mod tests {
+ 
+     #[test]
+     fn paste_prompt_counts_lines_and_strips_control_chars() {
+-        let p = paste_prompt("\n  \necho \x1b[31mhi\r\nrm -rf ~\n\n");
++        let p = paste_prompt("\n  \necho \x1b[31mhi\r\nrm -rf ~\n\n", false);
+         assert!(p.contains("(2줄)"), "{p}");
+         assert!(p.ends_with("echo  [31mhi"), "첫 글 줄, 제어 문자는 빈칸: {p}");
+         assert!(!p.contains('\x1b'));
+-        let long = paste_prompt(&("x".repeat(100) + "\ny"));
++        let long = paste_prompt(&("x".repeat(100) + "\ny"), false);
+         assert!(long.ends_with('…'), "{long}");
+     }
+ 
++    #[test]
++    fn paste_prompt_hides_the_text_at_a_password_prompt() {
++        let p = paste_prompt("hunter2secret\nrm -rf ~\n", true);
++        assert!(
++            !p.contains("hunter2"),
++            "암호 입력이면 글이 막대에 들어가면 안 된다: {p}"
++        );
++        assert!(!p.contains("rm -rf"), "{p}");
++        assert!(p.contains("(2줄)"), "줄 수는 보인다: {p}");
++        assert!(p.contains("암호 입력 중"), "{p}");
++    }
++
++    #[test]
++    fn paste_hidden_when_either_reading_says_password() {
++        assert!(!paste_hidden(false, None));
++        assert!(!paste_hidden(false, Some(false)));
++        assert!(paste_hidden(true, None), "읽지 못해도 마지막 살핀 값이 참이면 숨긴다");
++        assert!(paste_hidden(true, Some(false)));
++        assert!(
++            paste_hidden(false, Some(true)),
++            "200ms 사이에 켜진 것은 다시 읽은 값으로 잡는다"
++        );
++    }
++
+     #[test]
+     fn readonly_panes_always_ask_before_closing() {
+         use bt_core::config::ConfirmClose::{Always, False, True};
+diff --git a/docs/configuration.md b/docs/configuration.md
+index 1c3fa03..7f0cba0 100644
+--- a/docs/configuration.md
++++ b/docs/configuration.md
+@@ -180,7 +180,7 @@ config-file = ?~/.config/b-terminal/local   # ?가 붙으면 없어도 된다
+ | `bell-features` | `system` `attention` `title` `audio`(쉼표로, 앞에 `no-`면 끔), `true` `false` | `attention,title` | 프로그램이 벨(BEL)을 울리면: `title`은 보지 않는 칸의 탭·창 제목 앞에 🔔를 붙이고 그 칸을 보면 뗍니다. `attention`은 창이 앞에 없을 때 Dock 아이콘을 튀깁니다. `system`은 시스템 경고음입니다(0.1초에 한 번까지). `audio`는 `bell-audio-path`의 소리 파일을 재생합니다(macOS만, 보고 있어도 납니다. 앞 소리가 아직 나는 중이거나 0.1초 안이면 건너뜁니다). Ghostty의 `border`는 받지만 하는 일이 없습니다 |
+ | `bell-audio-path` | 파일 경로 | 없음 | `bell-features`에 `audio`가 있을 때 재생할 소리 파일(macOS가 읽을 수 있는 wav·aiff·mp3 등). `~/`는 홈, 상대 경로는 설정 파일이 있는 폴더 기준입니다. 파일을 읽지 못하면 소리 없이 지나갑니다. 빈 값은 지움 |
+ | `bell-audio-volume` | 0.0~1.0 | `0.5` | `audio`로 재생할 크기(시스템 볼륨 대비). 범위 밖은 0.0~1.0으로 자릅니다 |
+-| `clipboard-paste-protection` | `true` `false` | `true` | 괄호 붙여넣기를 쓰지 않는 프로그램에 줄바꿈(LF·CR)이 든 글을 붙여넣으면 먼저 묻습니다(줄바꿈이 바로 Enter가 되어 보지 못한 명령이 돌 수 있어서). ↩·`y` 붙여넣기, esc·`n` 버리기 |
++| `clipboard-paste-protection` | `true` `false` | `true` | 괄호 붙여넣기를 쓰지 않는 프로그램에 줄바꿈(LF·CR)이 든 글을 붙여넣으면 먼저 묻습니다(줄바꿈이 바로 Enter가 되어 보지 못한 명령이 돌 수 있어서). ↩·`y` 붙여넣기, esc·`n` 버리기. 암호 입력 중인 칸이면 막대에 글 대신 줄 수만 보입니다 |
+ | `clipboard-paste-bracketed-safe` | `true` `false` | `true` | 괄호 붙여넣기 모드의 붙여넣기는 안전으로 봅니다. `false`면 그때도 줄바꿈이 있으면 묻습니다 |
+ | `confirm-close-surface` | `true` `false` `always` | `true` | 칸·탭·창을 닫거나 끝낼 때(⌘W, ⌥⌘W, 창 닫기 단추, ⌘Q) 프로그램이 도는 칸이 있으면 창 위쪽에 확인 막대를 띄웁니다. ↩·`y`면 닫고 esc·`n`이면 그만둡니다. 셸 통합이 있으면 명령이 도는 중인지로, 없으면 전경 프로세스가 셸 자신인지로 봅니다. `always`는 셸이 살아 있으면 늘 묻습니다. Dock 메뉴나 로그아웃으로 끝낼 때는 묻지 못합니다 |
+ | `resize-overlay` | `always` `never` `after-first` | `after-first` | 칸의 칸·줄 수가 바뀌면 칸 안에 `80 × 24`를 보입니다. `after-first`는 칸을 만든 직후(0.5초 안)의 크기 맞추기에는 보이지 않습니다 |

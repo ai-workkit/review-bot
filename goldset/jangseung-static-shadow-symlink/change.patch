@@ -1,0 +1,475 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 1c77f9af..8a5dab13 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -59,6 +59,7 @@
+ ### 수정
+ 
+ - `describe('R11.2: …')`처럼 **묶음(describe) 제목에만 단 요구사항·시나리오 id도 그 안의 모든 테스트의 근거로 인정**합니다. 전에는 보고서에 `it` 제목만 저장돼, 묶음 제목에 id를 단 vitest·jest 테스트가 통과해도 요구사항이 계속 "시나리오 R11.2 미확인"으로 남았습니다. 중첩 묶음은 바깥 것까지 합치고, 테스트 제목의 id와는 합집합이며, 묶음에 요구사항 id만 달면 시나리오가 있는 요구사항은 여전히 시나리오 id가 전부 확인돼야 검증됩니다(트러블슈팅 109, ADR-155).
++- 실행 중에 받은 `sampleParams` 값이 같은 주소의 고정 경로와 겹치는지 볼 때 다른 라우트 그룹 가지·`@slot`·심볼릭 링크·pages 라우터·`public/` 파일까지 봅니다. 전에는 부모 폴더 아래만 읽어, 다른 그룹 가지에 고정 경로가 있으면 값이 그대로 받아들여졌습니다(ADR-159 결정 11).
+ - **무결성 수정:** 질문을 남기고 멈춘 실행은 게이트가 통과했을 때만 체크포인트를 남깁니다. 전에는 선언한 체크(테스트·화면 확인·리뷰)가 실패해 게이트가 소진돼도 마지막 말이 질문이면 체크포인트가 남았습니다(트러블슈팅 107).
+ - 요구사항 판정과 저장이 검증 기록(사람 확인, 재확인 판정 필드)은 마지막 체크포인트에 커밋된 값만 인정합니다. 체크포인트 없이 작업 복사본에만 있는 기록으로는 "검증됨"이 되지 않습니다(ADR-157).
+ - 보관본을 되살릴 때 `studio.yaml`이 함께 되살아나면 세션이 설정을 다시 읽습니다. 전에는 이어지는 실행의 게이트가 되살리기 전 선언(화면 확인·테스트 명령)으로 돌았습니다(트러블슈팅 105).
+diff --git a/docs/decisions.md b/docs/decisions.md
+index a6477afb..7d1313ef 100644
+--- a/docs/decisions.md
++++ b/docs/decisions.md
+@@ -6681,7 +6681,10 @@ C·D는 서로 겹치지 않는 약점을 메운다 — C는 재발 자체를 
+    - `loadProject` 자체를 조였다(`packages/spec/src/load.ts`의 `readProjectText`). `studio.yaml`과 `compose:`가 가리키는 파일은 프로젝트 폴더 안의 상대 경로여야 하고(`../x`, 절대 경로 거절), 실제 위치(`realpath`)가 프로젝트 밖이면 "프로젝트 폴더 밖을 가리키는 링크는 읽지 않습니다"로 거절한다. 확인한 뒤에 여는 순서면 그 사이에 경로의 폴더를 링크로 바꿔 확인을 지나갈 수 있으므로, 먼저 열고(`O_NOFOLLOW`, 마지막 조각이 링크면 열지 않는다) 연 파일이 일반 파일인지, 지금 그 경로가 가리키는 프로젝트 안의 파일과 같은 파일인지(`dev`·`ino`)를 본 뒤 그 열린 파일에서 읽는다. 프로젝트 안의 다른 파일을 가리키는 링크와 하위 폴더의 compose 파일은 그대로 읽는다. 전에는 `compose:`에 아무 문자열이나 적을 수 있었고 그 파일을 YAML로 해석했다.
+    - YAML 문법 오류는 위치와 오류 코드만 담은 `SpecError`로 바꾼다(`parseYaml`). yaml 라이브러리의 오류 문구에는 문제가 난 줄이 그대로 실린다(`token: TOP-SECRET…` 한 줄이 통째로 나온다). 형식이 틀린 파일의 위치는 알려 주되 내용은 문구에 싣지 않는다.
+ 11. **값은 "어떤 id로 여는가"만 정한다. "무엇을 여는가"를 바꾸는 값은 받지 않거나 효과를 없앤다.** 결정 8과 같은 종류의 길이 두 곳 더 있었다.
+-   - **같은 자리의 고정 경로.** `app/orders/[id]`에 `id: "new"`를 넣으면 `/orders/new`는 `app/orders/new`가 받는다. 바뀐 동적 화면 대신 다른 화면이 열려 확인 하나가 사라진다(직전 구현에서 404를 내는 동적 화면이 이 값으로 통과했다). 받아들인 값으로 채운 동적 세그먼트마다 경로상 부모 폴더를 읽어(`#shadowedByStaticSibling`, 라우트 그룹 `(…)`은 건너뛰어 본다) 값과 이름이 같은 폴더가 있으면 그 값을 시작 때의 값으로 되돌리고 이유를 check에 남긴다. 고정 경로 파일이 이번 실행에서 바뀌지 않았어도 디스크에 있으면 걸린다. 폴더를 읽지 못하면 받지 않는다. `sampleIdFrom`으로 얻은 값에도 같은 규칙을 쓴다.
++   - **같은 주소의 고정 경로.** `app/orders/[id]`에 `id: "new"`를 넣으면 `/orders/new`는 그 주소의 고정 경로가 받는다. 바뀐 동적 화면 대신 다른 화면이 열려 확인 하나가 사라진다(직전 구현에서 404를 내는 동적 화면이 이 값으로 통과했다). 받아들인 값으로 채운 동적 세그먼트마다 그 주소를 먼저 받는 고정 경로가 있는지 보고(`next-static-shadow.ts`의 `findStaticShadows`), 있으면 그 값을 시작 때의 값으로 되돌리고 이유를 check에 남긴다. `sampleIdFrom`으로 얻은 값에도 같은 규칙을 쓴다.
++     - 판정은 라우터가 주소를 정하는 방식에 맞춘다. 부모 폴더 하나만 보지 않고 app 폴더에서부터 주소를 따라 내려간다. 라우트 그룹 `(x)`와 병렬 라우트 `@slot`은 주소에 나타나지 않으므로 통과해서 본다(`app/(shop)/orders/[id]`의 형제는 `app/(admin)/orders/new`일 수 있다). 앞 조각은 채운 값과 이름이 같은 폴더와 동적 폴더를 모두 따라간다. pages 라우터(`pages`·`src/pages`)의 폴더와 확장자를 뗀 파일 이름, `public/`에서 채운 주소 전체와 같은 경로의 파일도 본다.
++     - 받지 않는 쪽으로 넓게 잡는다. 이름은 대소문자를 가리지 않고 견주고, 폴더·심볼릭 링크를 가리지 않으며, 폴더 안에 page가 없어도 겹친 것으로 본다. 고정 경로 파일이 이번 실행에서 바뀌지 않았어도 디스크에 있으면 걸린다. 폴더를 읽지 못하거나 살펴볼 폴더가 상한(2,000개)을 넘으면 값을 받지 않는다.
++     - 처음에는 작업 폴더 목록 함수(`workspace.list`)로 부모 폴더 아래 3단계만 읽었다. 그 함수는 심볼릭 링크와 숨김 처리된 이름을 건너뛰고 개수 상한에서 조용히 잘리며, 다른 그룹 가지·`@slot`·pages 라우터·`public/`은 보지 않았다. 다른 그룹 가지에 고정 경로를 둔 경우 실제로 통과했다(`group: expected 'pass' to be 'retry'`). 그래서 디스크를 직접 읽는 전용 함수로 바꿨다.
+    - **`maxPages` 창과 같은 경로.** 바뀐 page 파일만 볼 때(`routesFromChangedFiles`)는 경로 이름순으로 `maxPages`까지 자르므로, 값을 바꾸면 순서가 바뀌어 다른 화면이 상한 밖으로 밀린다. 시작 때의 값으로 목록을 한 번 더 만들어, 거기 있던 page 파일이 새 목록에서 빠졌으면 시작 때의 경로 그대로 되살려 연다. 실행 중 값은 화면을 더할 수만 있고 뺄 수는 없다. 이 경우 `maxPages`보다 많이 열릴 수 있다.
+    - 받아들였다는 문구("이번 실행에서 바로 반영했습니다")는 되돌린 값을 뺀 마지막 상태에서 만든다(`acceptedNotes`).
+ 
+@@ -6694,13 +6697,14 @@ C·D는 서로 겹치지 않는 약점을 메운다 — C는 재발 자체를 
+ - 확인한 것: 첫 검증 실패 뒤 `sampleParams: { id: '7' }`이 들어오면 두 번째 검증이 `/orders/7`을 열어 통과, 같은 키 덮어쓰기와 시작 때 다른 키 유지, `sampleIdFrom`이 실행 중 들어온 경우, 관리형이 아닌 서비스를 가리키는 `sampleIdFrom` 거절, 시작 때 `dynamicRouteProbe`가 꺼져 있을 때의 `sampleIdFrom` 거절, `dynamicRouteProbe: false`·`followImports: false`·`maxPages: 1`·`service` 변경·`expectStatus` 변경·`pageChecks` 삭제가 한꺼번에 들어와도 열리는 화면과 선언한 확인이 그대로, 읽기 실패 시 시작 때의 값 사용과 사실의 기록, 엄격한 판정과 안내 문구(http·browser 모드), `reloadProject`를 넘기지 않으면 `studio.yaml`이 바뀌지 않은 실행에서 디스크를 읽지 않음.
+ - 같은 묶음에 5건을 더했다(모두 17건). 실행 중 넣은 값이 선언한 느슨한 `pageChecks`와 같은 경로를 만들어도 자동 확인이 그대로 도는지, `../admin`처럼 경로 조각으로 쓸 수 없는 값이 거절되는지, `studio.yaml`이 프로젝트 밖 파일을 가리키는 링크일 때 그 파일의 내용(`TOP-SECRET-HOST-CONTENT`)이 게이트 결과·보고서·check 어디에도 없는지, `id: "new"`가 같은 자리의 고정 경로 폴더(`app/orders/(forms)/new`)와 겹치면 반영하지 않고 추정 id로 여는지, `maxPages: 1`에서 값이 이름순을 바꿔도 시작 때 열었을 `/m`을 그대로 여는지. 뒤의 두 건은 결정 11을 넣기 전 코드에서 실패했다(`expected 'pass' to be 'retry'`, `expected [ '/a' ] to deeply equal [ '/a', '/m' ]`).
+ - `packages/spec/src/spec.test.ts`의 `loadProject: 프로젝트 폴더 밖의 파일은 읽지 않는다 (ADR-159)` 5건. `compose: ../outside.yaml`과 절대 경로 거절, `studio.yaml`·compose 파일이 밖을 가리키는 링크일 때 거절, 프로젝트 안 링크와 하위 폴더 compose 허용, YAML 문법 오류 문구에 위치만 있고 내용이 없음, 설정 파일 자리에 폴더가 있으면 일반 파일이 아니라고 알림. `load.ts`를 고치기 전으로 되돌리면 이 중 3건이 실패한다(허용을 확인하는 1건은 전에도 통과). 확인과 열기 사이의 바꿔치기는 시점에 달려 있어 테스트로 재현하지 않았고, 열린 파일을 기준으로 다시 견주는 순서로 막았다.
++- `packages/agent/src/next-static-shadow.test.ts` 7건(같은 폴더, 다른 그룹 가지와 `@slot`, 심볼릭 링크, `src/app`·pages 라우터·`public/`, 동적 세그먼트 여럿, 상한 초과 시 모른다고 던짐)과 `gate.test.ts`의 `고정 경로가 다른 그룹 가지에 있거나 링크·public 파일이어도…` 1건(묶음은 모두 18건). 뒤의 것은 전용 함수로 바꾸기 전 코드에서 실패했다.
+ - 기존 `gate.test.ts`·`next-routes.test.ts`·`verify.test.ts`와 `packages/spec` 전체 통과.
+ 
+ ### 감수한 트레이드오프
+ - `studio.yaml`을 바꾼 실행에서 자동 화면 확인을 계산할 때마다 파일 하나와 compose 파일을 더 읽는다(`loadProject`). 바뀌지 않은 실행에서는 읽지 않는다.
+ - 에이전트가 `sampleParams`에 실제로 없는 id를 넣으면 그 값으로 엄격하게 열려 실패한다. 추정 id의 관대한 판정으로 통과하던 화면이 값을 적는 순간 더 엄격해진다. 알려 준 값이 틀렸을 때 틀렸다고 말해 주는 쪽이 맞다고 보았다.
+ - `compose:`에 프로젝트 폴더 밖 경로(`../infra/compose.yaml`)를 적어 쓰던 프로젝트는 이제 `loadProject`가 거절한다. 세션의 작업 복사본은 프로젝트 폴더 하나만 담고 샌드박스도 그 폴더만 반영하므로 밖의 compose 파일은 원래도 세션에서 온전히 동작하지 않았다. 저장소 안에서 이 형태를 쓰는 예제·테스트는 없었다.
+-- 고정 경로 확인은 폴더 이름만 본다. 값과 이름이 같은 폴더가 있으면 그 안에 page가 없어도 받지 않는다(받지 않는 쪽으로 틀린다). 미들웨어의 rewrite나 `next.config`의 redirect처럼 폴더 구조에 드러나지 않는 가로채기는 알 수 없다.
++- 고정 경로 확인은 이름만 본다. 값과 이름이 같은 폴더가 있으면 그 안에 page가 없어도, 그 뒤 조각이 달라 실제로는 가로채지 않아도 받지 않는다(받지 않는 쪽으로 틀린다). 미들웨어의 rewrite나 `next.config`의 redirects·rewrites처럼 폴더 구조에 드러나지 않는 가로채기는 알 수 없다.
+ - `compose:` 파일의 내용은 읽을 때 한 번 확인하지만, 샌드박스를 띄울 때 `docker compose --file`이 같은 경로를 다시 읽는다. 그 파일은 에이전트가 원래 고칠 수 있는 작업 복사본의 파일이고 내용이 모델에게 돌아가지 않으므로 이번 범위에서 다루지 않았다.
+ - 에이전트가 존재하지 않는 id로 "통과하는" 화면을 만들 수는 없다. 값이 어떻든 그 화면이 `expectStatus`와 화면 문구·요청 실패 검사를 통과해야 하기 때문이다. 다만 실제와 다른 id를 골라 데이터가 비어 있는 쉬운 화면만 열게 할 수는 있다(남은 한계).
+ 
+diff --git a/docs/troubleshooting.md b/docs/troubleshooting.md
+index 17214852..f7d300a7 100644
+--- a/docs/troubleshooting.md
++++ b/docs/troubleshooting.md
+@@ -3357,7 +3357,7 @@ AssertionError: expected { kind: 'retry', … } to deeply equal { kind: 'pass' }
+ - 다시 읽기에 실패하면(형식 오류 포함) 시작 때의 값으로 계속하고, `web studio.yaml (자동, 건너뜀)` check에 읽지 못했다는 사실을 남긴다. 값을 받아들였을 때도 어떤 값을 반영했는지 같은 check에 남긴다.
+ - `sampleParams`로 연 화면의 실패 사유에 "알려 준 값(id=999001)으로 열었다, 그 값의 데이터가 없으면 같은 실패가 난다, `sampleParams`를 고치라"를 붙인다.
+ 
+-- 값을 받는 길이 새 우회로가 되지 않게 세 가지를 함께 막았다. 실행 중 값으로 채운 경로는 선언한 `pageChecks`와 겹쳐도 자동 확인을 건너뛰지 않는다(값을 골라 엄격한 자동 확인을 느슨한 선언된 확인으로 바꾸지 못하게). 값은 경로 조각으로 쓸 수 있는 문자만 받는다. 값이 같은 자리의 고정 경로 폴더 이름과 같으면 받지 않고(`id: "new"`면 `/orders/new` 화면이 대신 열린다), 값 때문에 이름순이 바뀌어도 시작 때 열었을 화면은 `maxPages` 밖으로 밀려나지 않는다. `studio.yaml`과 `compose:`가 가리키는 파일은 프로젝트 폴더 안의 것만 읽고, YAML 문법 오류는 줄 내용 없이 위치만 알린다(호스트의 다른 파일 내용이 실패 문구를 타고 모델에게 가지 않게).
++- 값을 받는 길이 새 우회로가 되지 않게 세 가지를 함께 막았다. 실행 중 값으로 채운 경로는 선언한 `pageChecks`와 겹쳐도 자동 확인을 건너뛰지 않는다(값을 골라 엄격한 자동 확인을 느슨한 선언된 확인으로 바꾸지 못하게). 값은 경로 조각으로 쓸 수 있는 문자만 받는다. 값을 채운 주소를 다른 고정 경로(다른 그룹 가지의 폴더, 링크, pages 라우터, `public/` 파일 포함)가 먼저 받으면 그 값을 받지 않고(`id: "new"`면 `/orders/new` 화면이 대신 열린다), 값 때문에 이름순이 바뀌어도 시작 때 열었을 화면은 `maxPages` 밖으로 밀려나지 않는다. `studio.yaml`과 `compose:`가 가리키는 파일은 프로젝트 폴더 안의 것만 읽고, YAML 문법 오류는 줄 내용 없이 위치만 알린다(호스트의 다른 파일 내용이 실패 문구를 타고 모델에게 가지 않게).
+ 
+ ### 확인
+ `gate.test.ts`의 `실행 중 바뀐 sample 값 (ADR-159)` 12건: 두 번째 검증이 `/orders/7`을 열어 통과, `sampleIdFrom`이 실행 중 들어온 경우, 실행 중 `dynamicRouteProbe: false`·`followImports: false`·`maxPages: 1`·`service` 변경·`pageChecks` 삭제가 들어와도 열리는 화면이 그대로, 읽기 실패 시 시작 때의 값으로 돌고 사실이 남음. 고치기 전에는 9건이 실패했다. 보강한 것들은 같은 묶음의 5건과 `spec.test.ts`의 5건으로 확인했다.
+diff --git a/packages/agent/src/gate.test.ts b/packages/agent/src/gate.test.ts
+index b9c978e0..7e0887c5 100644
+--- a/packages/agent/src/gate.test.ts
++++ b/packages/agent/src/gate.test.ts
+@@ -1218,6 +1218,34 @@ describe('자동 페이지 확인: 실행 중 바뀐 sample 값 (ADR-159)', () =
+     expect(gate.checks.some((c) => (c.detail ?? '').includes('이번 실행에서 바로 반영했습니다'))).toBe(false);
+   });
+ 
++  it('고정 경로가 다른 그룹 가지에 있거나 링크·public 파일이어도 같은 주소면 값을 반영하지 않는다', async () => {
++    for (const shadow of ['group', 'symlink', 'public'] as const) {
++      const target = nextjs(project, { autoPageChecks: auto() });
++      const requested: string[] = [];
++      const { gate, workspace } = await setup(target, {
++        page: ordersApp(requested),
++        reload: edited(target, { autoPageChecks: auto({ sampleParams: { id: 'new' } }) }),
++      });
++      if (shadow === 'group') {
++        await mkdir(path.join(workspace.root, 'web/app/(admin)/orders/new'), { recursive: true });
++        await workspace.write('web/app/(shop)/orders/[id]/page.tsx', page);
++      } else {
++        await workspace.write('web/app/orders/[id]/page.tsx', page);
++        if (shadow === 'symlink') {
++          await mkdir(path.join(workspace.root, 'web/elsewhere'), { recursive: true });
++          await symlink(path.join(workspace.root, 'web/elsewhere'), path.join(workspace.root, 'web/app/orders/new'));
++        } else {
++          await mkdir(path.join(workspace.root, 'web/public/orders'), { recursive: true });
++          await writeFile(path.join(workspace.root, 'web/public/orders/new'), 'static');
++        }
++      }
++
++      expect((await gate.check()).kind, shadow).toBe('retry');
++      expect(requested.filter((url) => url.includes('/orders/')), shadow).toEqual([expect.stringMatching(/\/orders\/1$/)]);
++      expect(gate.checks.find((c) => c.name === 'web studio.yaml (자동, 건너뜀)')!.detail, shadow).toContain('sampleParams.id=new은(는) 반영하지 않았습니다');
++    }
++  });
++
+   it('값이 경로 이름순을 바꿔도 시작 때의 값이었다면 열었을 화면은 maxPages 밖으로 밀려나지 않는다', async () => {
+     // 시작 때: /m, /z 중 이름순 첫 번째인 /m만 연다. 실행 중 id=a가 들어오면 /a가 앞서지만 /m도 그대로 연다
+     const target = nextjs(project, { autoPageChecks: auto({ maxPages: 1, followImports: false, sampleParams: { id: 'z' } }) });
+diff --git a/packages/agent/src/gate.ts b/packages/agent/src/gate.ts
+index 9eaf835e..d80f89b1 100644
+--- a/packages/agent/src/gate.ts
++++ b/packages/agent/src/gate.ts
+@@ -5,6 +5,7 @@ import { loadProject, SAFE_SEGMENT, SPEC_FILE, SpecError, type AutoPageChecks, t
+ import { BrowserUnavailableError, runInBrowser, StepFailedError, type BrowserFrame, type BrowserPageResult, type BrowserPageStep, type BrowserRunner } from './browser-check';
+ import type { AgentEvent } from './loop';
+ import { collectImportGraph, DEFAULT_IMPORT_GRAPH_LIMITS, DEFAULT_TRACE_DEPTH, isGraphSourceFile, isPageFileInService, tracePages, type PageCandidate } from './import-graph';
++import { findStaticShadows, StaticShadowUnknownError } from './next-static-shadow';
+ import { DEFAULT_DYNAMIC_ROUTE_FALLBACK, routesFromCandidates, routesFromChangedFiles, type NextRoute, type NextRoutes } from './next-routes';
+ import { servicesForFiles } from './services';
+ import { detectStuckLoading } from './stuck-loading';
+@@ -465,8 +466,8 @@ export class VerificationGate {
+     if (refreshed.inRunKeys.size > 0 || refreshed.inRunSampleIdFrom) {
+       // 값은 "어떤 id로 여는가"만 정해야 한다. 값이 "무엇을 여는가"를 바꾸는 두 경우를 막는다(ADR-159 결정 11)
+       const startedFallback = refreshed.inRunSampleIdFrom ? await this.#dynamicRouteFallback(started) : fallbackValue;
+-      // ① 같은 자리에 값과 이름이 같은 고정 경로 폴더가 있으면 라우터가 그 화면을 대신 연다 — 바뀐 동적 화면은 열리지 않는다
+-      const shadowed = await this.#shadowedByStaticSibling(found.routes, refreshed, fallbackValue);
++      // ① 값을 채운 주소를 다른 고정 경로(app·pages 폴더, public 파일)가 먼저 받으면 그 화면이 대신 열린다 — 바뀐 동적 화면은 열리지 않는다
++      const shadowed = await this.#shadowedByStaticRoute(found.routes, service[1].path, refreshed, fallbackValue);
+       if (shadowed.length > 0) {
+         refreshed = withoutInRunValues(refreshed, started, shadowed);
+         if (!refreshed.inRunSampleIdFrom) fallbackValue = startedFallback;
+@@ -572,36 +573,32 @@ export class VerificationGate {
+   }
+ 
+   /**
+-   * 실행 중에 받아들인 값으로 채운 동적 세그먼트 자리에, 그 값과 이름이 같은 고정 경로 폴더가 있는지 본다(ADR-159 결정 11).
+-   * `app/orders/[id]`에 `id: "new"`를 넣으면 `/orders/new`는 `app/orders/new`가 받는다 — 바뀐 동적 화면 대신 다른 화면이 열려
+-   * 확인 하나가 사라진다. 라우트 그룹 `(…)`은 경로에 나타나지 않으므로 건너뛰어 본다. 폴더를 읽지 못하면 받아들이지 않는 쪽으로 간다.
++   * 실행 중에 받아들인 값으로 채운 동적 경로가, 그 값 때문에 다른 고정 경로로 열리게 되는지 본다(ADR-159 결정 11, next-static-shadow.ts).
++   * `app/orders/[id]`에 `id: "new"`를 넣으면 `/orders/new`는 그 주소의 고정 경로가 받는다 — 바뀐 동적 화면 대신 다른 화면이 열려
++   * 확인 하나가 사라진다. 끝까지 확인하지 못하면(폴더를 못 읽음, 폴더가 너무 많음) 받아들이지 않는 쪽으로 간다.
+    */
+-  async #shadowedByStaticSibling(routes: readonly NextRoute[], latest: LatestSampleValues, fallbackValue: string | undefined): Promise<ShadowedValue[]> {
++  async #shadowedByStaticRoute(routes: readonly NextRoute[], servicePath: string, latest: LatestSampleValues, fallbackValue: string | undefined): Promise<ShadowedValue[]> {
+     const found = new Map<string, ShadowedValue>();
+     for (const route of routes) {
+-      const segments = route.file.split('/');
+-      for (const [index, segment] of segments.entries()) {
+-        const name = DYNAMIC_FOLDER.exec(segment)?.[1];
+-        if (name === undefined) continue;
+-        const viaSampleIdFrom = !latest.inRunKeys.has(name);
+-        if (viaSampleIdFrom && !(latest.inRunSampleIdFrom && route.usedFallbackParams?.includes(name))) continue;
+-        const value = viaSampleIdFrom ? fallbackValue : latest.config.sampleParams?.[name];
+-        if (value === undefined) continue;
+-        // 그룹 폴더는 경로에 없으니, 경로상 부모는 그룹이 아닌 가장 가까운 윗폴더다
+-        let parent = index;
+-        while (parent > 0 && GROUP_FOLDER.test(segments[parent - 1]!)) parent -= 1;
+-        const base = segments.slice(0, parent).join('/');
+-        const key = viaSampleIdFrom ? 'sampleIdFrom' : name;
+-        try {
+-          const folder = (await this.#options.workspace.list(base === '' ? '.' : base, 3)).find((entry) => {
+-            if (!entry.endsWith('/')) return false;
+-            const inside = (base === '' ? entry : entry.slice(base.length + 1)).slice(0, -1).split('/');
+-            return inside.at(-1) === value && inside.slice(0, -1).every((part) => GROUP_FOLDER.test(part));
+-          });
+-          if (folder) found.set(key, { name, value, viaSampleIdFrom, reason: `같은 자리에 고정 경로 폴더(${folder.slice(0, -1)})가 있어 그 화면이 대신 열립니다` });
+-        } catch {
+-          found.set(key, { name, value, viaSampleIdFrom, reason: `같은 자리에 같은 이름의 고정 경로가 있는지 확인하지 못했습니다(${base || '.'})` });
+-        }
++      const names = dynamicNames(route.file);
++      const viaFallback = new Set(latest.inRunSampleIdFrom ? (route.usedFallbackParams ?? []) : []);
++      const check = new Set(names.filter((name) => latest.inRunKeys.has(name) || viaFallback.has(name)));
++      if (check.size === 0) continue;
++      const values: Record<string, string> = {};
++      for (const name of names) {
++        const value = route.usedFallbackParams?.includes(name) ? fallbackValue : latest.config.sampleParams?.[name];
++        if (value !== undefined) values[name] = value;
++      }
++      const reject = (name: string, reason: string): void => {
++        const viaSampleIdFrom = viaFallback.has(name);
++        found.set(viaSampleIdFrom ? 'sampleIdFrom' : name, { name, value: values[name] ?? '', viaSampleIdFrom, reason });
++      };
++      try {
++        const shadows = await findStaticShadows({ root: this.#options.workspace.root, servicePath, pageFile: route.file, values, check });
++        for (const shadow of shadows) reject(shadow.name, `같은 주소를 고정 경로(${shadow.where})가 먼저 받아 그 화면이 대신 열립니다`);
++      } catch (error) {
++        const why = error instanceof StaticShadowUnknownError ? error.message : '폴더를 읽지 못했습니다';
++        for (const name of check) reject(name, `같은 주소를 먼저 받는 고정 경로가 있는지 확인하지 못했습니다(${why})`);
+       }
+     }
+     return [...found.values()];
+@@ -1103,9 +1100,13 @@ interface LatestSampleValues {
+   inRunSampleIdFrom: boolean;
+ }
+ 
+-/** 단순 동적 세그먼트 폴더 `[id]`와 라우트 그룹 폴더 `(group)` (next-routes.ts와 같은 규칙) */
+-const DYNAMIC_FOLDER = /^\[([^[\]]+)\]$/;
+-const GROUP_FOLDER = /^\(.+\)$/;
++/** page 파일 경로의 단순 동적 세그먼트 `[id]` 이름들. next-routes.ts가 경로를 만들 때와 같은 규칙(폴더 이름 전체가 `[이름]`)으로 뽑는다 */
++function dynamicNames(pageFile: string): string[] {
++  return pageFile
++    .split('/')
++    .map((segment) => /^\[([^[\]]+)\]$/.exec(segment)?.[1])
++    .filter((name): name is string => name !== undefined);
++}
+ 
+ /** 실행 중에 받아들였다가 고정 경로와 겹쳐 되돌리는 값 */
+ interface ShadowedValue {
+@@ -1153,8 +1154,7 @@ function withoutInRunValues(latest: LatestSampleValues, started: AutoPageChecks,
+ 
+ /** 이 경로가 실행 중에 받아들인 값으로 채워졌는지: 동적 세그먼트가 그 키를 쓰거나, 추정 id가 실행 중에 들어온 sampleIdFrom에서 왔을 때 */
+ function usesInRunValue(route: { file: string; usedFallbackParams?: readonly string[] }, latest: LatestSampleValues): boolean {
+-  const names = [...route.file.matchAll(/\[(?:\.\.\.)?([A-Za-z0-9_-]+)\]/g)].map((match) => match[1]!);
+-  if (names.some((name) => latest.inRunKeys.has(name))) return true;
++  if (dynamicNames(route.file).some((name) => latest.inRunKeys.has(name))) return true;
+   return latest.inRunSampleIdFrom && (route.usedFallbackParams?.length ?? 0) > 0;
+ }
+ 
+diff --git a/packages/agent/src/next-static-shadow.test.ts b/packages/agent/src/next-static-shadow.test.ts
+new file mode 100644
+index 00000000..296ccc64
+--- /dev/null
++++ b/packages/agent/src/next-static-shadow.test.ts
+@@ -0,0 +1,88 @@
++import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
++import { tmpdir } from 'node:os';
++import path from 'node:path';
++import { describe, expect, it } from 'vitest';
++import { findStaticShadows, StaticShadowUnknownError } from './next-static-shadow';
++
++const page = 'export default function Page() { return null; }\n';
++
++async function project(files: Record<string, string>): Promise<string> {
++  const root = await mkdtemp(path.join(tmpdir(), 'static-shadow-'));
++  for (const [file, content] of Object.entries(files)) {
++    await mkdir(path.dirname(path.join(root, file)), { recursive: true });
++    await writeFile(path.join(root, file), content);
++  }
++  return root;
++}
++
++function check(root: string, pageFile: string, values: Record<string, string>, names: string[] = Object.keys(values)) {
++  return findStaticShadows({ root, servicePath: 'web', pageFile, values, check: new Set(names) });
++}
++
++describe('findStaticShadows: 값을 채운 동적 경로를 다른 고정 경로가 먼저 받는지 (ADR-159 결정 11)', () => {
++  it('같은 폴더의 고정 경로 폴더를 찾는다(page가 없어도, 대소문자가 달라도)', async () => {
++    const root = await project({ 'web/app/orders/[id]/page.tsx': page, 'web/app/orders/New/layout.tsx': page });
++    expect(await check(root, 'web/app/orders/[id]/page.tsx', { id: 'new' })).toEqual([{ name: 'id', value: 'new', where: 'web/app/orders/New' }]);
++  });
++
++  it('겹치는 이름이 없으면 비어 있다. 자기 자신·다른 동적 폴더·인터셉트 라우트·파일은 고정 경로가 아니다', async () => {
++    const root = await project({
++      'web/app/orders/[id]/page.tsx': page,
++      'web/app/orders/[slug]/page.tsx': page,
++      'web/app/orders/(.)7/page.tsx': page,
++      'web/app/orders/list/page.tsx': page,
++      'web/app/orders/7.tsx': page,
++    });
++    expect(await check(root, 'web/app/orders/[id]/page.tsx', { id: '7' })).toEqual([]);
++  });
++
++  it('라우트 그룹과 병렬 라우트 슬롯은 주소에 없으므로 통과해서 본다 — 다른 그룹 가지의 고정 경로도 찾는다', async () => {
++    const root = await project({
++      'web/app/(shop)/orders/(detail)/[id]/page.tsx': page,
++      'web/app/(admin)/(inner)/orders/@modal/new/page.tsx': page,
++    });
++    expect(await check(root, 'web/app/(shop)/orders/(detail)/[id]/page.tsx', { id: 'new' })).toEqual([
++      { name: 'id', value: 'new', where: 'web/app/(admin)/(inner)/orders/@modal/new' },
++    ]);
++  });
++
++  it('심볼릭 링크로 만든 고정 경로도 겹친 것으로 본다', async () => {
++    const root = await project({ 'web/app/orders/[id]/page.tsx': page, 'web/elsewhere/page.tsx': page });
++    await symlink(path.join(root, 'web/elsewhere'), path.join(root, 'web/app/orders/new'));
++    expect(await check(root, 'web/app/orders/[id]/page.tsx', { id: 'new' })).toEqual([{ name: 'id', value: 'new', where: 'web/app/orders/new' }]);
++  });
++
++  it('src/app, pages 라우터의 파일·폴더, public의 정적 파일도 본다', async () => {
++    const inPages = await project({ 'web/src/app/orders/[id]/page.tsx': page, 'web/src/pages/orders/new.tsx': page });
++    expect(await check(inPages, 'web/src/app/orders/[id]/page.tsx', { id: 'new' })).toEqual([{ name: 'id', value: 'new', where: 'web/src/pages/orders/new.tsx' }]);
++
++    const inPublic = await project({ 'web/app/orders/[id]/edit/page.tsx': page, 'web/public/orders/new/edit': 'static' });
++    expect(await check(inPublic, 'web/app/orders/[id]/edit/page.tsx', { id: 'new' })).toEqual([{ name: 'id', value: 'new', where: 'web/public/orders/new/edit' }]);
++
++    const clean = await project({ 'web/app/orders/[id]/page.tsx': page, 'web/pages/orders/list.tsx': page, 'web/public/orders/logo.png': 'x' });
++    expect(await check(clean, 'web/app/orders/[id]/page.tsx', { id: 'new' })).toEqual([]);
++  });
++
++  it('동적 세그먼트가 여럿이면 확인하라고 한 이름만 보고, 앞 조각은 채운 값이나 동적 폴더를 따라 내려간다', async () => {
++    const root = await project({
++      'web/app/shops/[shopId]/orders/[id]/page.tsx': page,
++      'web/app/shops/[shopId]/orders/new/page.tsx': page,
++      'web/app/shops/main/page.tsx': page,
++    });
++    const file = 'web/app/shops/[shopId]/orders/[id]/page.tsx';
++    // shopId=main도 고정 경로(shops/main)와 겹치지만 확인 대상이 아니면 보고하지 않는다
++    expect(await check(root, file, { shopId: 'main', id: 'new' }, ['id'])).toEqual([{ name: 'id', value: 'new', where: 'web/app/shops/[shopId]/orders/new' }]);
++    expect((await check(root, file, { shopId: 'main', id: '7' })).map((shadow) => shadow.name)).toEqual(['shopId']);
++  });
++
++  it('살펴볼 폴더가 상한을 넘거나 page 경로를 알아볼 수 없으면 모른다고 던진다(호출자가 받지 않는 쪽으로 처리)', async () => {
++    const files: Record<string, string> = { 'web/app/orders/[id]/page.tsx': page };
++    for (let index = 0; index < 6; index += 1) files[`web/app/(g${index})/orders/x/page.tsx`] = page;
++    const root = await project(files);
++    await expect(findStaticShadows({ root, servicePath: 'web', pageFile: 'web/app/orders/[id]/page.tsx', values: { id: 'new' }, check: new Set(['id']), maxFolders: 5 })).rejects.toBeInstanceOf(
++      StaticShadowUnknownError,
++    );
++    await expect(check(root, 'web/components/Card.tsx', { id: 'new' })).rejects.toBeInstanceOf(StaticShadowUnknownError);
++    await expect(check(root, 'web/app/orders/[id]/page.tsx', {}, ['id'])).rejects.toBeInstanceOf(StaticShadowUnknownError);
++  });
++});
+diff --git a/packages/agent/src/next-static-shadow.ts b/packages/agent/src/next-static-shadow.ts
+new file mode 100644
+index 00000000..45769bf1
+--- /dev/null
++++ b/packages/agent/src/next-static-shadow.ts
+@@ -0,0 +1,169 @@
++import { lstat, readdir } from 'node:fs/promises';
++import path from 'node:path';
++
++/**
++ * 동적 경로(`app/orders/[id]/page.tsx`)를 어떤 값으로 채워 열 때, 라우터가 그 주소를 **다른 고정 경로**로 먼저 보내는지 본다(ADR-159 결정 11).
++ *
++ * 왜 필요한가: 자동 화면 확인은 실행 중에 에이전트가 알려 준 값으로 동적 경로를 채운다. 그 값이 같은 주소 자리의 고정 경로와 같으면
++ * (`id: "new"`인데 `/orders/new`가 따로 있다) 바뀐 동적 화면 대신 다른 화면이 열려 확인 하나가 사라진다.
++ *
++ * 무엇을 고정 경로로 보는가(받지 않는 쪽으로 넓게 잡는다):
++ *  - app 라우터: 주소가 같은 자리에 오는 폴더. 라우트 그룹 `(x)`와 병렬 라우트 `@slot`은 주소에 나타나지 않으므로 통과해서 본다 —
++ *    `app/(a)/orders/[id]`의 형제는 `app/(b)/orders/new`일 수도 있어, 부모 폴더 하나가 아니라 app 폴더에서부터 주소를 따라 내려간다.
++ *  - pages 라우터(`pages`·`src/pages`): 같은 자리의 폴더와, 확장자를 뗀 이름이 값과 같은 파일
++ *  - `public/`: 채운 주소 전체와 같은 경로의 파일(정적 파일이 화면보다 먼저 나간다)
++ *  - 이름은 대소문자를 가리지 않고 견준다. 폴더·파일·심볼릭 링크를 가리지 않고 이름이 같으면 겹친 것으로 본다(폴더 안에 page가 없어도).
++ *
++ * 한계: 폴더 구조에 드러나지 않는 가로채기(미들웨어 rewrite, `next.config`의 redirects·rewrites)는 알 수 없다.
++ * 폴더를 읽지 못하거나 살펴볼 폴더가 상한을 넘으면 `StaticShadowUnknownError`를 던진다 — 호출자는 값을 받지 않는 쪽으로 처리한다.
++ */
++
++export interface StaticShadow {
++  /** 겹친 동적 세그먼트 이름 */
++  name: string;
++  /** 그 세그먼트에 채운 값 */
++  value: string;
++  /** 같은 주소를 먼저 받는 폴더·파일(프로젝트 루트 기준) */
++  where: string;
++}
++
++/** 고정 경로가 있는지 끝까지 확인하지 못했다 */
++export class StaticShadowUnknownError extends Error {
++  constructor(message: string) {
++    super(message);
++    this.name = 'StaticShadowUnknownError';
++  }
++}
++
++export interface StaticShadowInput {
++  /** 프로젝트 루트(절대 경로) */
++  root: string;
++  /** 서비스 폴더(프로젝트 루트 기준) */
++  servicePath: string;
++  /** 동적 경로의 page 파일(프로젝트 루트 기준) */
++  pageFile: string;
++  /** 동적 세그먼트 이름 → 채운 값. 이 page의 모든 동적 세그먼트가 들어 있어야 한다 */
++  values: Readonly<Record<string, string>>;
++  /** 확인할 동적 세그먼트 이름(실행 중에 받아들인 값으로 채운 것) */
++  check: ReadonlySet<string>;
++  /** 살펴볼 폴더 수 상한 */
++  maxFolders?: number;
++}
++
++const PAGE_FILE = /^((?:src\/)?app)\/(?:(.*)\/)?page\.(?:tsx|jsx|ts|js|mdx)$/;
++const DYNAMIC_FOLDER = /^\[([^[\]]+)\]$/;
++/** 인터셉트 라우트 `(.)x`·`(..)x`는 주소를 직접 열 때 쓰이지 않는다 */
++const INTERCEPT_FOLDER = /^\(\.{1,3}\)/;
++const GROUP_FOLDER = /^\(.+\)$/;
++const MAX_FOLDERS = 2_000;
++
++function normalize(value: string): string {
++  return value.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/{2,}/g, '/').replace(/\/$/, '');
++}
++
++/** 주소에 나타나지 않는 폴더: 라우트 그룹과 병렬 라우트 슬롯 */
++function isTransparent(name: string): boolean {
++  return name.startsWith('@') || (GROUP_FOLDER.test(name) && !INTERCEPT_FOLDER.test(name));
++}
++
++export async function findStaticShadows(input: StaticShadowInput): Promise<StaticShadow[]> {
++  const prefix = normalize(input.servicePath);
++  const inService = prefix === '' || prefix === '.';
++  const file = normalize(input.pageFile);
++  const relative = inService ? file : file.startsWith(`${prefix}/`) ? file.slice(prefix.length + 1) : undefined;
++  const match = relative === undefined ? null : PAGE_FILE.exec(relative);
++  if (!match) throw new StaticShadowUnknownError(`page 파일 경로를 알아볼 수 없습니다: ${input.pageFile}`);
++  const serviceRoot = inService ? input.root : path.join(input.root, prefix);
++  const toProject = (absolute: string): string => normalize(path.relative(input.root, absolute));
++
++  // 주소 조각: 그룹·슬롯은 빼고, 동적 세그먼트는 채운 값으로 바꾼다
++  const url: Array<{ text: string; dynamic?: string }> = [];
++  for (const folder of (match[2] ?? '').split('/').filter(Boolean)) {
++    if (isTransparent(folder)) continue;
++    const dynamic = DYNAMIC_FOLDER.exec(folder)?.[1];
++    if (dynamic === undefined) {
++      url.push({ text: folder });
++      continue;
++    }
++    const value = input.values[dynamic];
++    if (value === undefined || value === '') throw new StaticShadowUnknownError(`동적 세그먼트 '${dynamic}'에 채운 값을 알 수 없습니다`);
++    url.push({ text: value, dynamic });
++  }
++
++  let budget = input.maxFolders ?? MAX_FOLDERS;
++  const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
++
++  /**
++   * dir 아래에서 target 주소(마지막 조각이 확인할 값)와 같은 자리에 오는 고정 이름을 찾는다. depth는 지금까지 맞춘 주소 조각 수.
++   * files가 참이면(pages 라우터) 마지막 자리에서 확장자를 뗀 파일 이름도 견준다.
++   */
++  const walk = async (dir: string, target: readonly string[], depth: number, files: boolean): Promise<string | undefined> => {
++    budget -= 1;
++    if (budget < 0) throw new StaticShadowUnknownError('살펴볼 폴더가 너무 많습니다');
++    let entries;
++    try {
++      entries = await readdir(dir, { withFileTypes: true });
++    } catch (error) {
++      const code = (error as NodeJS.ErrnoException).code;
++      // 맨 위 폴더가 없으면(pages 라우터를 쓰지 않는 등) 겹칠 것이 없다. 링크가 폴더가 아닌 것을 가리킬 때도 같다
++      if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
++      throw new StaticShadowUnknownError(`${toProject(dir)} 폴더를 읽지 못했습니다`);
++    }
++    const last = depth === target.length - 1;
++    const want = target[depth]!;
++    for (const entry of entries) {
++      const child = path.join(dir, entry.name);
++      // 링크는 폴더를 가리킬 수 있으므로 폴더처럼 다룬다(가리키는 곳이 폴더가 아니면 아래 readdir가 조용히 넘어간다)
++      const folderLike = entry.isDirectory() || entry.isSymbolicLink();
++      if (folderLike && isTransparent(entry.name)) {
++        const found = await walk(child, target, depth, files);
++        if (found) return found;
++        continue;
++      }
++      if (INTERCEPT_FOLDER.test(entry.name)) continue;
++      if (last) {
++        // 같은 자리의 동적 폴더는 이 화면 자신이거나 다른 동적 경로다 — 고정 경로가 아니다
++        if (DYNAMIC_FOLDER.test(entry.name)) continue;
++        const name = files && !folderLike ? entry.name.replace(/\.[^.]+$/, '') : entry.name;
++        if ((folderLike || files) && same(name, want)) return toProject(child);
++        continue;
++      }
++      if (folderLike && (same(entry.name, want) || DYNAMIC_FOLDER.test(entry.name))) {
++        const found = await walk(child, target, depth + 1, files);
++        if (found) return found;
++      }
++    }
++    return undefined;
++  };
++
++  const shadows: StaticShadow[] = [];
++  const names = url.filter((segment) => segment.dynamic !== undefined && input.check.has(segment.dynamic));
++  for (const [index, segment] of url.entries()) {
++    if (segment.dynamic === undefined || !input.check.has(segment.dynamic)) continue;
++    const target = url.slice(0, index + 1).map((part) => part.text);
++    const where =
++      (await walk(path.join(serviceRoot, match[1]!), target, 0, false)) ??
++      (await walk(path.join(serviceRoot, 'pages'), target, 0, true)) ??
++      (await walk(path.join(serviceRoot, 'src/pages'), target, 0, true));
++    if (where) shadows.push({ name: segment.dynamic, value: segment.text, where });
++  }
++
++  // public의 정적 파일은 채운 주소 전체와 같을 때만 겹친다. 어느 값 때문인지 가릴 수 없으므로 확인 대상 값 모두를 겹친 것으로 본다
++  if (url.length > 0 && names.length > 0) {
++    const asset = path.join(serviceRoot, 'public', ...url.map((part) => part.text));
++    let exists = false;
++    try {
++      await lstat(asset);
++      exists = true;
++    } catch (error) {
++      const code = (error as NodeJS.ErrnoException).code;
++      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw new StaticShadowUnknownError(`${toProject(asset)}을(를) 확인하지 못했습니다`);
++    }
++    if (exists) {
++      for (const segment of names) {
++        if (!shadows.some((shadow) => shadow.name === segment.dynamic)) shadows.push({ name: segment.dynamic!, value: segment.text, where: toProject(asset) });
++      }
++    }
++  }
++  return shadows;
++}

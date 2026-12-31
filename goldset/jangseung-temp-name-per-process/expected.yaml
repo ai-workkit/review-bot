@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: temp-file-name-collides
+    path: apps/studio/lib/server/explore-qa-run-file.ts
+    start_line: 23
+    end_line: 25
+    category: concurrency
+    note: '임시 파일 이름이 프로세스 id만으로 정해져, 같은 파일에 동시에 쓰면 임시 파일이 겹치고 rename이 ENOENT로 실패한다. 고친 커밋 2879eeba4.'

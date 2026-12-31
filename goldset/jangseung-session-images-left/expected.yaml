@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: built-images-not-removed
+    path: packages/sandbox/src/docker/compose-provider.ts
+    start_line: 125
+    end_line: 125
+    category: resource-leak
+    note: 'up --build로 세션마다 이미지를 만들지만 정리할 때 지우지 않는다. 이미지 이름에 세션 id가 들어가 다시 쓰이지 않으므로 디스크에 계속 쌓인다. 고친 커밋 1d516f9f5.'

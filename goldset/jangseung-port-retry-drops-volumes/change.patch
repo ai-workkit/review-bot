@@ -1,0 +1,464 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 6fb25208..902169e0 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -49,6 +49,7 @@
+ 
+ ### 수정
+ 
++- 다른 서비스가 참조하는 백엔드처럼 호스트 포트를 미리 정해 둬야 하는 서비스가 있는 프로젝트에서, colima VM 안의 다른 컨테이너가 미리 고른 포트를 이미 쓰고 있으면 `compose up`이 "address already in use"로 반복 실패하던 것을 고칩니다. 그런 충돌이면 미리 고른 포트를 전부 다시 뽑아 최대 3회 재시도하고, 그래도 안 되면 원래 오류에 재시도 횟수를 덧붙여 알립니다. 포트를 미리 고르는 대역도 40000~59999로 바꿔 충돌 확률 자체를 낮췄습니다(ADR-121).
+ - Docker 데몬이 잠깐 죽었다가 돌아온 뒤에도 샌드박스 기동이 옛 "Docker 데몬에 연결할 수 없음" 오류로 계속 실패하던 것을 고칩니다. 실패한 세션은 다음 기동 시도에서 캐시된 오류를 바로 돌려주지 않고 compose build/up을 실제로 다시 시도합니다(스튜디오 서버를 재시작하지 않아도 됩니다).
+ - 테스트 탭이 `@DisplayName("앞" + "뒤")`처럼 이어 붙이거나 여러 줄에 걸쳐 쓴 JUnit 표시 이름을 끝까지 읽습니다. 전에는 첫 조각만 읽거나 놓쳐 실행 결과와 이어지지 않고 "안 돌림"·요구사항 id 없음으로 보였습니다.
+ - 앱을 다시 켠 뒤 첫 화면이 마지막 세션의 샌드박스를 묻지 않고 켜던 것을 "이어서 열기"를 눌러야 켜도록 바꿨습니다("다른 프로젝트로 시작"도 고를 수 있습니다). seed.json처럼 큰 참조 JSON 파일은 미리보기를 포기하지 않고 구조(최상위 키·배열 길이·첫 항목 필드)를 요약해 요구사항 추출에 씁니다(ADR-104).
+diff --git a/docs/decisions.md b/docs/decisions.md
+index e73a71c4..23a205e8 100644
+--- a/docs/decisions.md
++++ b/docs/decisions.md
+@@ -135,6 +135,7 @@
+ - [ADR-118 Gemini CLI 백엔드: 헤드리스 JSON 호출 + 도구 블록리스트, 세션 이어받기는 최선 추정](#adr-118-gemini-cli-백엔드-헤드리스-json-호출--도구-블록리스트-세션-이어받기는-최선-추정)
+ - [ADR-119 게시판을 MCP로 열어 계획 밖 에이전트도 참여하게 한다](#adr-119-게시판을-mcp로-열어-계획-밖-에이전트도-참여하게-한다)
+ - [ADR-120 OpenCode 백엔드 되살리기: 멈춰 있던 브랜치가 이미 main에 들어가 있던 것을 확인하고 문서를 맞춘다](#adr-120-opencode-백엔드-되살리기-멈춰-있던-브랜치가-이미-main에-들어가-있던-것을-확인하고-문서를-맞춘다)
++- [ADR-121 미리 고를 호스트 포트는 40000~59999 대역에서 먼저 찾고, 그래도 충돌하면 전부 다시 뽑아 재시도한다](#adr-121-미리-고를-호스트-포트는-4000059999-대역에서-먼저-찾고-그래도-충돌하면-전부-다시-뽑아-재시도한다)
+ 
+ ---
+ 
+@@ -4930,7 +4931,36 @@ E4가 남긴 두 원인을 규칙으로 겨냥합니다. **둘 다 선택이고
+ 
+ ---
+ 
+-## 출처
++## ADR-121 미리 고를 호스트 포트는 40000~59999 대역에서 먼저 찾고, 그래도 충돌하면 전부 다시 뽑아 재시도한다
++
++상태: 채택
++관련: fix/frontend-backend-url(런타임 공개 URL 주입, `preallocatePublicUrlPorts`), 트러블슈팅 #52
++
++### 맥락
++- 도그푸딩 중 실제 세션 기동이 `docker compose up`의 "failed to bind port 127.0.0.1:327xx: bind: address already in use"로 반복 실패했다(트러블슈팅 #52).
++- 원인: `findFreeHostPort()`(`packages/sandbox/src/docker/free-port.ts`)가 macOS 호스트에서 `listen(0)`으로 빈 포트를 찾지만, 실제 바인드는 colima VM 안에서 일어난다. 이 VM은 dbtower·pay·edumeet 등 다른 프로젝트와 공유하고, 그 컨테이너들이 32768~32799 대역에 이미 포트를 공개해 두고 있었다 — 호스트 쪽 확인은 이 VM 안쪽 점유를 볼 방법이 없다.
++- 근본적으로 호스트에서 하는 "포트가 비었는지" 확인은 바인드가 다른 네트워크 네임스페이스(이 경우 VM)에서 일어나는 한 신뢰할 수 없다. 대역을 옮기는 것만으로는 충돌을 없앨 수 없고 확률을 낮출 뿐이라, 실패했을 때 실제로 다시 묻고 재시도하는 경로가 반드시 있어야 한다.
++
++### 검토한 선택지
++| 방식 | 얻는 것 | 잃는 것 |
++|---|---|---|
++| colima VM 안에서 직접 포트 점유를 확인한다(`colima ssh -- ss -ltn` 등) | 호스트 확인의 근본 한계를 없앤다 | colima 전용 가정이 코드에 들어간다(Docker Desktop·원격 Docker 호스트에서는 돌지 않는다). VM 안에서 명령을 실행하는 왕복 비용과 colima 버전별 호환성 문제가 생긴다 |
++| 포트를 아예 미리 고르지 않고 `docker compose up` 뒤에만 포트를 읽는다 | 호스트·VM 불일치 자체가 사라진다 | fix/frontend-backend-url이 존재하는 이유(다른 서비스가 참조할 공개 URL을 `up` **전에** 환경 변수로 넣어야 함)를 다시 깨는 더 큰 되돌리기라, 범위 밖이다 |
++| **(채택) 대역을 옮겨 충돌 확률을 낮추고(40000~59999), 그래도 충돌하면 영향받은 포트 세트를 전부 다시 뽑아 `compose down` 후 재시도한다(최대 3회)** | colima·Docker Desktop·원격 Docker 어디서나 똑같이 동작하는 범용 완화책이면서, 실패했을 때 실제로 재시도하는 근본적인 방어선도 갖춘다 | 충돌을 이론적으로 완전히 없애지는 못한다(여전히 확률 게임이다) — 그래서 재시도가 필수고, 3회를 넘기면 사람에게 알린다 |
++
++### 결정
++1. `findFreeHostPort()`가 먼저 40000~59999 대역에서 무작위 포트를 최대 10번 직접 바인드해 보고(`BindTester`로 테스트가 가짜 바인드 확인을 주입할 수 있다), 다 막혀 있으면 예전처럼 `listen(0)`으로 돌아간다. 함수 시그니처는 그대로 유지해 기존 호출부(`preallocatePublicUrlPorts`)는 바꾸지 않았다.
++2. `compose-provider.ts`에 `isPortBindConflict()`로 "failed to bind port … address already in use" / "Error starting userland proxy" / "port is already allocated" 패턴을 알아보고, `LocalDockerSandbox.start()`의 `compose up`을 `#composeUpWithPortRetry()`로 감쌌다: 충돌이면 `preallocatePublicUrlPorts`로 이 샌드박스가 미리 고른 포트를 **전부** 다시 뽑아 override 파일을 다시 쓰고, `compose down --volumes --remove-orphans`로 일부만 뜬 스택을 치운 뒤 재시도한다. 최초 시도를 포함해 최대 3회, 그래도 안 되면 원래 Docker 오류 뒤에 "포트 충돌이 반복돼 3회 재시도 후 포기했습니다"를 덧붙여 던진다. 포트와 무관한 실패는 패턴에 안 걸려 즉시 던지고 재시도하지 않는다.
++3. 충돌난 포트 하나만 바꾸지 않고 세트 전체를 다시 뽑는 이유: 같은 대역에서 함께 고른 다른 포트도 VM 안에서 막혀 있을 수 있어서다. 개별 포트만 바꾸면 "방금 실패한 포트는 피했지만 다른 포트가 또 충돌"하는 사례를 따로 다뤄야 해 로직이 복잡해진다.
++
++### 검증 결과
++- `packages/sandbox/src/docker/free-port.test.ts`: 주입한 바인드 확인 함수로 대역 우선 시도·막혔을 때 재시도·대역 전체 실패 시 `listen(0)` 복귀를 확인한다.
++- `packages/sandbox/src/docker/port-conflict-retry.test.ts`: 가짜 `docker` 실행 파일로 `up`이 바인드 충돌로 두 번 실패하고 세 번째에 성공하는 경로(재시도 사이 `down` 실행, override에 쓰인 포트가 재시도마다 달라짐), 3회 모두 실패했을 때의 포기 문구, 포트와 무관한 실패는 재시도하지 않는 경로를 모두 가짜 실행 파일로 확인한다(실제 docker·colima는 쓰지 않는다).
++- `pnpm typecheck`: 6개 패키지 모두 `Done`.
++
++### 감수한 트레이드오프
++- **대역을 옮겨도 충돌이 이론적으로 0이 되지는 않는다.** 40000~59999도 결국 유한한 대역이라, 다른 프로젝트가 그 대역까지 쓰기 시작하면 다시 충돌할 수 있다. 그래서 1번 완화책만으로 끝내지 않고 2번 재시도를 반드시 함께 넣었다 — 재시도가 실제 방어선이고, 대역 이동은 재시도 횟수를 줄여 주는 보조 수단일 뿐이다.
++- **colima VM 안을 직접 들여다보지 않는다.** 더 정확한 확인(VM 안에서 직접 점유 조회)은 colima 전용 가정을 코드에 박는 대가가 더 크다고 판단해 포기했다. 재시도로 충분히 커버되는 빈도라고 보고, VM 안을 직접 보는 방식은 이 문제가 재시도로도 못 버틸 만큼 잦아지면 다시 검토한다.
+ 
+ - 토스 테크, [AI가 만든 코드가 어드민이 되기까지](https://toss.tech/article/52885)
+ - StackBlitz, [WebContainers Commercial Usage](https://webcontainers.io/enterprise)
+diff --git a/docs/troubleshooting.md b/docs/troubleshooting.md
+index 7e40af04..d336aa2e 100644
+--- a/docs/troubleshooting.md
++++ b/docs/troubleshooting.md
+@@ -8,7 +8,7 @@
+ 
+ | 영역 | 관련 항목 |
+ |---|---|
+-| 기동·종료·준비 판정 | 1–4, 14, 23, 36–37, 51 |
++| 기동·종료·준비 판정 | 1–4, 14, 23, 36–37, 51–52 |
+ | 검증 게이트·파일 반영·되돌리기 | 5, 10, 12–13, 24–27, 29, 41, 50 |
+ | 미리보기·로그·UI | 6–11, 16, 28, 30, 35 |
+ | 네트워크·시크릿·격리 | 15, 17–21, 40 |
+@@ -68,6 +68,7 @@
+ - [49. OpenCode 러너가 다음 실행에서 세션을 이어받지 못함 (상태 폴더 문제)](#49-opencode-러너가-다음-실행에서-세션을-이어받지-못함-상태-폴더-문제)
+ - [50. 스튜디오 서버를 다시 시작한 뒤 "이어서 작업"이 저장한 요구사항을 안내 없이 지움](#50-스튜디오-서버를-다시-시작한-뒤-이어서-작업이-저장한-요구사항을-안내-없이-지움)
+ - [51. 콜리마가 죽었다 살아난 뒤에도 샌드박스 기동이 옛 "Docker 데몬에 연결할 수 없음" 오류로 계속 실패함](#51-콜리마가-죽었다-살아난-뒤에도-샌드박스-기동이-옛-docker-데몬에-연결할-수-없음-오류로-계속-실패함)
++- [52. 미리 고른 호스트 포트가 colima VM 안에서는 이미 다른 컨테이너가 써서 compose up이 반복 실패함](#52-미리-고른-호스트-포트가-colima-vm-안에서는-이미-다른-컨테이너가-써서-compose-up이-반복-실패함)
+ 
+ ---
+ 
+@@ -1820,3 +1821,33 @@ async function ensureBooted(session: Session): Promise<void> {
+ ### 재발 방지와 확인
+ - `apps/studio/lib/server/sessions-lazy.test.ts`의 "켜기 실패는 세션을 failed로 두지만, 다시 켜면 캐시된 이유를 돌려주지 않고 실제로 다시 시도한다" 테스트가 가짜 샌드박스로 재현한다: 첫 `bootSession`은 주입한 오류로 실패하고(`fake.startCalls === 1`), 데몬이 돌아온 상황을 흉내 내 오류를 지운 뒤 두 번째 `bootSession`을 부르면 `start`가 실제로 다시 호출되고(`fake.startCalls === 2`) `ready`로 성공한다. 서버·세션 모듈을 다시 만들지 않고 같은 프로세스 안에서 확인한다. 이 테스트는 수정 전 코드로 돌리면 두 번째 `bootSession`이 캐시된 옛 오류로 즉시 실패해 떨어지고, 수정 뒤에는 통과한다.
+ - 교훈: 인메모리 세션 객체의 `status`/`error` 필드는 "마지막으로 있었던 상태"가 아니라 "지금도 유효한 상태"로 취급하기 쉽다. 실패를 `boot()` 바깥에서 재시도 가능한 상태로 되돌리는 경로가 하나도 없으면(여기서는 `ensureBooted`의 조기 거부), 외부 요인(데몬 재시작)으로 상황이 바뀌어도 세션은 절대 그 사실을 다시 확인하지 않는다.
++
++## 52. 미리 고른 호스트 포트가 colima VM 안에서는 이미 다른 컨테이너가 써서 compose up이 반복 실패함
++
++**구분:** 도그푸딩 중 발견(2026-10-06, 실제 세션 기동을 막음) → 코드로 원인 추적 → 수정
++
++### 현상
++다른 서비스가 참조하는 백엔드처럼 호스트 포트를 미리 정해 둬야 하는 서비스가 있는 프로젝트에서, 세션을 켤 때 `docker compose up`이 다음 오류로 계속 실패했다.
++
++```
++Error response from daemon: driver failed programming external connectivity on endpoint … :
++failed to bind port 127.0.0.1:327xx: bind: address already in use
++```
++
++같은 포트로 다시 시도해도 매번 같은 오류였고, 사람이 `lsof -i :327xx`로 호스트에서 그 포트를 찾아보면 아무것도 걸리지 않았다 — macOS 쪽에서는 그 포트가 분명히 비어 있었다.
++
++### 원인
++`packages/sandbox/src/docker/free-port.ts`의 `findFreeHostPort()`는 `listen(0)`으로 macOS 호스트에서 직접 빈 포트를 찾는다. 그런데 Docker Desktop을 안 쓰는 이 설치는 colima VM 안에서 돈다 — 실제 `docker compose up`의 포트 바인드는 **macOS가 아니라 colima VM 안에서** 일어난다. VM 안에는 dbtower·pay·edumeet 등 다른 프로젝트의 컨테이너가 같은 동적 포트 대역(32768~32799)에 이미 포트를 공개해 두고 있었다. 호스트에서 한 `listen(0)` 확인은 VM 안쪽 네임스페이스의 점유 상태를 전혀 보지 못하므로, 미리 고른 포트가 VM 안에서는 이미 막혀 있어도 호스트 쪽 확인은 매번 통과했다 — 그래서 같은 충돌이 재현성 있게 반복됐다.
++
++### 수정
++두 가지를 고쳤다(`packages/sandbox/src/docker/free-port.ts`, `packages/sandbox/src/docker/compose-provider.ts`):
++
++1. **충돌 확률을 낮춘다(근본 해결은 아니다):** `findFreeHostPort()`가 이제 먼저 40000~59999 대역에서 무작위 포트를 몇 번 직접 바인드해 보고, 다 막혀 있을 때만 예전처럼 `listen(0)`으로 돌아간다. 관찰된 충돌이 32768~32799 근처에 몰려 있어, 그 대역과 떨어뜨리면 우연히 겹칠 확률이 줄어든다. 함수 시그니처는 그대로고(기존 호출부는 인자 없이 그대로 부른다), 테스트를 위한 바인드 확인 함수만 선택적으로 주입할 수 있게 했다.
++2. **실패하면 다시 뽑고 재시도한다(실제 고침):** `compose up`이 `isPortBindConflict()`가 알아보는 바인드 충돌 stderr로 실패하면, 충돌난 포트 하나만 바꾸지 않고 그 샌드박스가 미리 고른 포트 **전부**를 `preallocatePublicUrlPorts`로 다시 뽑는다(같은 대역에서 같이 고른 다른 포트도 막혀 있을 수 있어서다). override 파일을 새 포트로 다시 쓰고, 일부만 뜬 스택을 `compose down`으로 정리한 뒤 다시 `up`을 시도한다. 최초 시도 포함 최대 3회까지 시도하고, 그래도 안 되면 원래 Docker 오류 뒤에 "포트 충돌이 반복돼 3회 재시도 후 포기했습니다"를 덧붙여 던진다. 포트와 무관한 실패(디스크 부족, 이미지 빌드 실패 등)는 패턴에 안 걸려 바로 던지고 재시도하지 않는다.
++
++### 검증
++- `packages/sandbox/src/docker/free-port.test.ts`: 주입한 바인드 확인 함수로 40000~59999 대역을 먼저 시도하는지, 대역이 막혀 있으면 몇 번이고 다시 고르는지, 대역이 전부 막히면 OS 자동 배정으로 떨어지는지 확인한다.
++- `packages/sandbox/src/docker/port-conflict-retry.test.ts`: 가짜 `docker` 실행 파일로 `up`을 두 번은 바인드 충돌로 실패시키고 세 번째에 성공시켜, `up`이 정확히 3번·`down`이 그 사이 2번 돌고 재시도마다 override에 쓰인 포트가 서로 달라지는지 확인한다. 3번 모두 실패하면 "포트 충돌이 반복돼 3회 재시도 후 포기했습니다" 문구로 끝나는지, 포트와 무관한 실패(이미지 없음)는 `up`을 한 번만 부르고 바로 던지는지도 확인한다. 실제 docker·colima는 쓰지 않는다.
++
++### 배운 점
++호스트에서 "포트가 비었는지" 확인하는 코드는, 실제 바인드가 다른 네트워크 네임스페이스(VM·컨테이너·다른 머신)에서 일어나는 순간 신뢰할 수 없어진다 — `listen(0)` 패턴 자체의 한계(확인과 바인드 사이의 경합)보다 훨씬 큰 구멍이다. 이런 구조에서는 "미리 잘 고르기"보다 "실패하면 실제로 다시 묻고 재시도하기"가 더 믿을 만한 방어선이다.
+diff --git a/packages/sandbox/src/docker/compose-provider.ts b/packages/sandbox/src/docker/compose-provider.ts
+index 86af6137..2e2c40ba 100644
+--- a/packages/sandbox/src/docker/compose-provider.ts
++++ b/packages/sandbox/src/docker/compose-provider.ts
+@@ -79,6 +79,18 @@ async function removeSandboxImages(dockerBin: string, sandboxId: string): Promis
+ /** Docker VM 디스크가 가득 찼을 때 원인과 다음 행동을 알려 주는 문구 */
+ export const DOCKER_OUT_OF_SPACE = "Docker 디스크가 가득 찼습니다. 'studio sandbox prune --dry-run' 으로 남은 샌드박스 자원을 확인하고 정리하거나 Docker VM 디스크를 늘리세요.";
+ 
++/** 호스트에서 미리 고른 포트를 colima VM 안의 다른 컨테이너가 이미 쓰고 있을 때 compose up이 남기는 stderr 패턴들 */
++const PORT_BIND_CONFLICT = /failed to bind port .*address already in use|error starting userland proxy|address already in use|port is already allocated/i;
++
++/** compose up 실패가 호스트↔VM 포트 가시성 차이로 인한 바인드 충돌인지 본다(findFreeHostPort가 미리 고른 포트를
++ *  VM 안의 다른 컨테이너가 이미 쓰고 있는 경우) — 다른 실패(디스크 부족, 이미지 빌드 실패 등)는 재시도하지 않는다 */
++export function isPortBindConflict(stderr: string): boolean {
++  return PORT_BIND_CONFLICT.test(stderr);
++}
++
++/** compose up 포트 충돌 재시도 한도(최초 시도 포함) */
++const PORT_RETRY_ATTEMPTS = 3;
++
+ /**
+  * docker 명령이 디스크 부족으로 실패했는지 보고, 그렇다면 안내 문구를 덧붙인다.
+  * 그 밖의 오류는 원문을 그대로 돌려준다. 오류를 삼키지 않도록 항상 원래 메시지를 포함한다
+@@ -189,6 +201,7 @@ class LocalDockerSandbox implements Sandbox {
+   readonly #secrets: Record<string, string>;
+   readonly #redactor: Redactor;
+   readonly #edgeScript: string;
++  readonly #runtime: string | undefined;
+   #composeConfig: Promise<{ services: Record<string, { volumes?: Array<{ type: string; source?: string; target: string }> }> }> | undefined;
+ 
+   constructor(
+@@ -207,6 +220,7 @@ class LocalDockerSandbox implements Sandbox {
+     this.#overridePath = overridePath;
+     this.#dockerBin = options.dockerBin ?? 'docker';
+     this.#readiness = options.readiness ?? {};
++    this.#runtime = options.runtime;
+     this.#secrets = secrets;
+     this.#redactor = new Redactor(secrets);
+   }
+@@ -233,7 +247,7 @@ class LocalDockerSandbox implements Sandbox {
+       buildArgs ? this.#composeOrThrow(buildArgs, options.signal) : Promise.resolve(),
+     ]);
+ 
+-    await this.#composeOrThrow(['up', '--detach', '--remove-orphans', ...composeUpArgs(options.services, EDGE_SERVICE)], options.signal);
++    await this.#composeUpWithPortRetry(composeUpArgs(options.services, EDGE_SERVICE), options.signal);
+ 
+     // 한 서비스가 준비에 실패하면 나머지 서비스의 준비 확인도 멈춘다. 그러지 않으면 실패를 돌려준 뒤에도
+     // 다른 서비스가 제한 시간(수 분)까지 확인을 계속하며 프로세스와 샌드박스 정리를 붙잡는다
+@@ -675,6 +689,46 @@ class LocalDockerSandbox implements Sandbox {
+     return result;
+   }
+ 
++  /**
++   * compose up을 돌리되, 호스트↔VM 포트 가시성 차이로 인한 바인드 충돌(PORT_BIND_CONFLICT)이면 재시도한다.
++   * findFreeHostPort는 macOS 호스트에서 포트가 비었는지 확인하지만, 실제 바인드는 colima VM 안에서 일어나므로
++   * VM 안의 다른 컨테이너가 이미 그 포트를 쓰고 있으면 호스트 확인을 통과했어도 compose up이 실패한다.
++   * 충돌난 포트 하나만 바꾸지 않는다 — 같은 대역에서 함께 고른 다른 미리 정한 포트도 막혀 있을 수 있어서,
++   * 이 샌드박스가 미리 고른 포트를 전부 다시 뽑고 override를 다시 쓴다. 재시도 전에는 일부만 뜬 스택을 내려
++   * 다음 up이 깨끗한 상태에서 시작하게 한다. 포트 충돌이 아닌 실패(디스크 부족, 빌드 실패 등)는 바로 던진다
++   */
++  async #composeUpWithPortRetry(upArgs: string[], signal?: AbortSignal): Promise<void> {
++    for (let attempt = 1; attempt <= PORT_RETRY_ATTEMPTS; attempt++) {
++      try {
++        await this.#composeOrThrow(['up', '--detach', '--remove-orphans', ...upArgs], signal);
++        return;
++      } catch (error) {
++        const detail = error instanceof SandboxError ? (error.detail ?? '') : '';
++        const isLastAttempt = attempt === PORT_RETRY_ATTEMPTS;
++        if (!isPortBindConflict(detail)) throw error;
++        if (isLastAttempt) {
++          const message = error instanceof Error ? error.message : String(error);
++          throw new SandboxError(`${message}\n포트 충돌이 반복돼 ${PORT_RETRY_ATTEMPTS}회 재시도 후 포기했습니다`);
++        }
++        await this.#regeneratePorts();
++        // 일부만 뜬 컨테이너를 정리한다. down이 실패해도(예: 이미 아무것도 안 떠 있음) 다음 up은 --remove-orphans로 이어간다
++        await this.#compose(['down', '--volumes', '--remove-orphans'], signal);
++      }
++    }
++  }
++
++  /**
++   * 미리 고른 호스트 포트를 전부 다시 뽑아 override 파일을 다시 쓴다. preallocatePublicUrlPorts가 대상 서비스
++   * 집합을 project에서 다시 읽어 매번 새 포트를 배정하므로, 충돌난 포트 하나만이 아니라 세트 전체가 바뀐다
++   */
++  async #regeneratePorts(): Promise<void> {
++    const hostPorts = await preallocatePublicUrlPorts(this.project);
++    await writeFile(
++      this.#overridePath,
++      stringify(buildOverride(this.project, this.id, { edgeScript: this.#edgeScript, runtime: this.#runtime, hostPorts })),
++    );
++  }
++
+   /** compose가 override의 빈 시크릿 자리를 이 환경에서 채운다 */
+   #environment(): NodeJS.ProcessEnv {
+     return { ...process.env, ...this.#secrets };
+diff --git a/packages/sandbox/src/docker/free-port.test.ts b/packages/sandbox/src/docker/free-port.test.ts
+index d8933e8c..64b725d2 100644
+--- a/packages/sandbox/src/docker/free-port.test.ts
++++ b/packages/sandbox/src/docker/free-port.test.ts
+@@ -20,4 +20,36 @@ describe('findFreeHostPort', () => {
+     const [a, b] = await Promise.all([findFreeHostPort(), findFreeHostPort()]);
+     expect(a).not.toBe(b);
+   });
++
++  it('바인드 확인 함수를 주입하면 40000~59999 대역에서 먼저 시도한다', async () => {
++    const tried: number[] = [];
++    const port = await findFreeHostPort(async (candidate) => {
++      tried.push(candidate);
++      return true;
++    });
++
++    expect(tried).toHaveLength(1);
++    expect(port).toBe(tried[0]);
++    expect(port).toBeGreaterThanOrEqual(40_000);
++    expect(port).toBeLessThanOrEqual(59_999);
++  });
++
++  it('대역에서 몇 번 막혀도 비는 포트를 찾을 때까지 계속 시도한다', async () => {
++    let calls = 0;
++    const port = await findFreeHostPort(async () => {
++      calls += 1;
++      return calls >= 3;
++    });
++
++    expect(calls).toBe(3);
++    expect(port).toBeGreaterThanOrEqual(40_000);
++    expect(port).toBeLessThanOrEqual(59_999);
++  });
++
++  it('대역이 전부 막혀 있으면 OS 자동 배정(포트 0)으로 돌아간다', async () => {
++    const port = await findFreeHostPort(async () => false);
++
++    expect(port).toBeGreaterThan(0);
++    expect(port).toBeLessThan(65_536);
++  });
+ });
+diff --git a/packages/sandbox/src/docker/free-port.ts b/packages/sandbox/src/docker/free-port.ts
+index 2dbdfc6b..e9663070 100644
+--- a/packages/sandbox/src/docker/free-port.ts
++++ b/packages/sandbox/src/docker/free-port.ts
+@@ -1,13 +1,30 @@
+ import { createServer } from 'node:net';
+ 
+-/**
+- * 런타임 공개 URL 주입(fix/frontend-backend-url)에서 쓴다. 다른 서비스가 참조할 서비스는 `docker compose up` 전에
+- * 호스트 포트를 미리 정해야(pre-allocate) 그 주소를 환경 변수로 넣어 줄 수 있다(포트는 보통 `up` 뒤에야 안다).
+- * OS에 포트 0으로 소켓을 열게 해 비어 있는 포트 하나를 받고 바로 닫는다 — 닫은 뒤 compose가 그 포트를 집기 전에
+- * 다른 프로세스가 먼저 쓸 수도 있는 좁은 경합 구간이 있다(널리 쓰는 "find free port" 패턴과 같은 한계다).
+- * 루프백(127.0.0.1)에서만 찾는다 — edge가 그 주소에만 포트를 공개하기 때문에 맞춰 둔다
+- */
+-export function findFreeHostPort(): Promise<number> {
++/** 포트 하나가 127.0.0.1에서 비어 있는지 확인하는 함수 모양. 테스트가 실제 바인드 대신 가짜로 주입한다 */
++export type BindTester = (port: number) => Promise<boolean>;
++
++/** 무작위로 먼저 시도할 대역. colima/Docker가 컨테이너 포트를 동적으로 퍼뜨리는 32768~32799대와 떨어뜨려
++ *  호스트에서는 비어 보이는데 VM 안에서는 이미 다른 컨테이너가 쓰고 있을 확률을 낮춘다(아래 설명 참고) */
++const HIGH_BAND_START = 40_000;
++const HIGH_BAND_END = 59_999;
++/** 이 대역에서 바인드를 시도할 횟수. 다 막혀 있으면 포트 0(OS 자동 배정)으로 돌아간다 */
++const HIGH_BAND_TRIES = 10;
++
++function randomHighBandPort(): number {
++  return HIGH_BAND_START + Math.floor(Math.random() * (HIGH_BAND_END - HIGH_BAND_START + 1));
++}
++
++/** 실제로 포트를 127.0.0.1에 바인드해 보고 바로 닫는다. 바인드되면 비어 있던 것이다 */
++const realBindTester: BindTester = (port) =>
++  new Promise((resolve) => {
++    const server = createServer();
++    server.unref();
++    server.once('error', () => resolve(false));
++    server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
++  });
++
++/** OS에 포트 0으로 소켓을 열게 해 비어 있는 포트 하나를 받고 바로 닫는다(예전 구현, 대역 시도가 모두 막혔을 때의 fallback) */
++function listenForFreePort(): Promise<number> {
+   return new Promise((resolve, reject) => {
+     const server = createServer();
+     server.unref();
+@@ -23,3 +40,24 @@ export function findFreeHostPort(): Promise<number> {
+     });
+   });
+ }
++
++/**
++ * 런타임 공개 URL 주입(fix/frontend-backend-url)에서 쓴다. 다른 서비스가 참조할 서비스는 `docker compose up` 전에
++ * 호스트 포트를 미리 정해야(pre-allocate) 그 주소를 환경 변수로 넣어 줄 수 있다(포트는 보통 `up` 뒤에야 안다).
++ *
++ * 먼저 40000~59999 대역에서 무작위 포트를 몇 번 직접 바인드해 본다. 그래도 다 막혀 있으면 OS에 포트 0으로
++ * 소켓을 열게 해 비어 있는 포트를 받는 예전 방식으로 돌아간다 — 두 방식 모두 닫은 뒤 compose가 그 포트를
++ * 집기 전에 다른 프로세스가 먼저 쓸 수도 있는 좁은 경합 구간이 있다(널리 쓰는 "find free port" 패턴과 같은
++ * 한계다). 더 근본적인 한계: 이 확인은 macOS 호스트에서 하는데 실제 바인드는 colima VM 안에서 일어나는
++ * 컨테이너가 한다. 호스트에서는 비어 보여도 VM 안에서 다른 컨테이너가 이미 그 포트를 쓰고 있으면 `compose up`이
++ * 실패한다(troubleshooting.md 참고) — 그 실패는 compose-provider.ts의 재시도 로직이 다룬다, 이 함수는 애초에
++ * 충돌 확률을 낮추는 역할만 한다.
++ * 루프백(127.0.0.1)에서만 찾는다 — edge가 그 주소에만 포트를 공개하기 때문에 맞춰 둔다
++ */
++export async function findFreeHostPort(bindTest: BindTester = realBindTester): Promise<number> {
++  for (let attempt = 0; attempt < HIGH_BAND_TRIES; attempt++) {
++    const port = randomHighBandPort();
++    if (await bindTest(port)) return port;
++  }
++  return listenForFreePort();
++}
+diff --git a/packages/sandbox/src/docker/port-conflict-retry.test.ts b/packages/sandbox/src/docker/port-conflict-retry.test.ts
+new file mode 100644
+index 00000000..7e13ee24
+--- /dev/null
++++ b/packages/sandbox/src/docker/port-conflict-retry.test.ts
+@@ -0,0 +1,137 @@
++import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
++import { tmpdir } from 'node:os';
++import path from 'node:path';
++import type { LoadedProject } from '@b-studio/spec';
++import { describe, expect, it } from 'vitest';
++import { isPortBindConflict, LocalDockerProvider } from './compose-provider';
++
++/** colima VM 안의 다른 컨테이너가 미리 고른 포트를 이미 쓰고 있을 때 docker compose가 남기는 전형적인 stderr */
++const BIND_CONFLICT_STDERR =
++  "Error response from daemon: driver failed programming external connectivity on endpoint studio-orders-up: failed to bind port 127.0.0.1:45231: address already in use";
++
++/** 포트와 무관한 실패(이미지가 없음)의 전형적인 stderr — 재시도 대상이 아니다 */
++const UNRELATED_STDERR = 'Error response from daemon: pull access denied for b-studio/missing-image, repository does not exist';
++
++const project = {
++  spec: { name: 'orders' },
++  root: '/tmp/orders',
++  composePath: '/tmp/orders/compose.yaml',
++  managed: [],
++  composeServices: [],
++  sharedVolumes: [],
++  external: [],
++  publicUrlRefs: [{ service: 'web', envKey: 'API_BASE_URL', template: '${b-studio:services.api.publicUrl}', targetService: 'api' }],
++} as unknown as LoadedProject;
++
++/**
++ * compose up이 포트 바인드 충돌로 `failUpTimes`번 실패한 뒤 성공하는 가짜 docker 실행 파일.
++ * up을 부를 때마다 override 파일(두 번째 --file 인자, *compose.override.yaml로 끝난다)을 스냅샷으로 남겨
++ * 재시도마다 포트가 다시 뽑혔는지 확인할 수 있게 한다. down·build 호출은 로그에 그대로 남는다
++ */
++async function fakeDockerWithPortConflict(dir: string, failUpTimes: number, stderr: string): Promise<{ dockerBin: string; log: string; snapshotDir: string }> {
++  const log = path.join(dir, 'args.log');
++  const counter = path.join(dir, 'up-count');
++  const snapshotDir = path.join(dir, 'snapshots');
++  await writeFile(counter, '0');
++  await mkdir(snapshotDir);
++
++  const bin = path.join(dir, 'docker');
++  await writeFile(
++    bin,
++    `#!/bin/sh
++printf '%s\\n' "$*" >> "${log}"
++
++override=""
++for a in "$@"; do
++  case "$a" in
++    *compose.override.yaml) override="$a" ;;
++  esac
++done
++
++for a in "$@"; do
++  case "$a" in
++    build) exit 0 ;;
++    ps) exit 0 ;;
++    down) exit 0 ;;
++    up)
++      count=$(cat "${counter}")
++      count=$((count + 1))
++      echo "$count" > "${counter}"
++      cp "$override" "${snapshotDir}/up-$count.yaml"
++      if [ "$count" -le ${failUpTimes} ]; then
++        echo "${stderr}" >&2
++        exit 1
++      fi
++      exit 0
++      ;;
++  esac
++done
++exit 0
++`,
++  );
++  await chmod(bin, 0o755);
++  return { dockerBin: bin, log, snapshotDir };
++}
++
++/** log 안에서 특정 토큰(공백으로 구분된 인자)을 포함한 명령 줄의 개수 */
++function countCommandLines(log: string, token: string): number {
++  return log
++    .split('\n')
++    .filter((line) => line.split(' ').includes(token)).length;
++}
++
++describe('isPortBindConflict', () => {
++  it('바인드 충돌 stderr 패턴을 알아본다', () => {
++    expect(isPortBindConflict(BIND_CONFLICT_STDERR)).toBe(true);
++    expect(isPortBindConflict('Error starting userland proxy: listen tcp4 127.0.0.1:45231: bind: address already in use')).toBe(true);
++    expect(isPortBindConflict('Bind for 127.0.0.1:45231 failed: port is already allocated')).toBe(true);
++  });
++
++  it('포트와 무관한 실패는 충돌로 보지 않는다', () => {
++    expect(isPortBindConflict(UNRELATED_STDERR)).toBe(false);
++  });
++});
++
++describe('compose up 포트 충돌 재시도', () => {
++  it('바인드 충돌로 두 번 실패하면 포트를 다시 뽑아 재시도하고, down이 재시도 사이에 돈다', async () => {
++    const dir = await mkdtemp(path.join(tmpdir(), 'port-retry-'));
++    const { dockerBin, log, snapshotDir } = await fakeDockerWithPortConflict(dir, 2, BIND_CONFLICT_STDERR);
++    const sandbox = await new LocalDockerProvider({ dockerBin }).create(project);
++
++    await expect(sandbox.start()).resolves.toEqual([]);
++
++    const args = await readFile(log, 'utf8');
++    expect(countCommandLines(args, 'up')).toBe(3);
++    expect(countCommandLines(args, 'down')).toBe(2);
++
++    // 재시도마다 override에 새로 쓴 포트가 서로 달라야 한다(세트 전체를 다시 뽑는다)
++    const [first, , third] = await Promise.all(
++      [1, 2, 3].map((n) => readFile(path.join(snapshotDir, `up-${n}.yaml`), 'utf8')),
++    );
++    expect(first).not.toEqual(third);
++  });
++
++  it('3번 모두 포트 충돌로 실패하면 원래 오류에 재시도 포기 문구를 덧붙여 던진다', async () => {
++    const dir = await mkdtemp(path.join(tmpdir(), 'port-retry-'));
++    const { dockerBin, log } = await fakeDockerWithPortConflict(dir, 3, BIND_CONFLICT_STDERR);
++    const sandbox = await new LocalDockerProvider({ dockerBin }).create(project);
++
++    await expect(sandbox.start()).rejects.toThrow(/포트 충돌이 반복돼 3회 재시도 후 포기했습니다/);
++
++    const args = await readFile(log, 'utf8');
++    expect(countCommandLines(args, 'up')).toBe(3);
++    expect(countCommandLines(args, 'down')).toBe(2);
++  });
++
++  it('포트와 무관한 실패는 재시도하지 않고 바로 던진다', async () => {
++    const dir = await mkdtemp(path.join(tmpdir(), 'port-retry-'));
++    const { dockerBin, log } = await fakeDockerWithPortConflict(dir, 3, UNRELATED_STDERR);
++    const sandbox = await new LocalDockerProvider({ dockerBin }).create(project);
++
++    await expect(sandbox.start()).rejects.toThrow(/pull access denied/);
++
++    const args = await readFile(log, 'utf8');
++    expect(countCommandLines(args, 'up')).toBe(1);
++    expect(countCommandLines(args, 'down')).toBe(0);
++  });
++});

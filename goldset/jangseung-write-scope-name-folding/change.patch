@@ -1,0 +1,298 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 287fdd85..b5c0ba2f 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -65,6 +65,7 @@
+ 
+ ### 수정
+ 
++- 실행 정책의 보호 경로(`protectedPaths`)와 쓰기 범위(`writablePaths`) 검사가 같은 파일을 가리키는 다른 표기를 통과시키던 문제를 고쳤습니다. `web/../.github/workflows/ci.yml`, `.github//workflows/ci.yml`, 대소문자를 바꾼 `.GITHUB/…`가 보호 경로에 쓸 수 있었고, `..`로 레인의 쓰기 범위를 벗어날 수 있었습니다. 경로를 같은 꼴로 맞춘 뒤 비교하고, 작업 공간은 바뀐 파일을 실제 저장 이름으로 기록합니다(트러블슈팅 125).
+ - 에이전트의 파일 도구가 숨긴 경로(`.git`, `.env` 등)를 두 가지 방법으로 읽고 쓸 수 있던 문제를 고쳤습니다(체크포인트 저장소와 검증 상태에 쓸 수 있었습니다). 프로젝트 안에 그 경로를 가리키는 링크가 있을 때, 그리고 대소문자를 구분하지 않는 볼륨(macOS 기본)에서 `.GIT`·`.ENV`처럼 대소문자만 바꿔 적었을 때입니다. 파일 도구는 이제 링크를 거치는 경로를 모두 거절하고, 숨긴 이름을 대소문자와 유니코드 꼴에 무관하게 판정합니다. 프로젝트 안의 링크 경로로 파일을 다루던 경우에는 원래 경로를 써야 합니다(트러블슈팅 124).
+ - 도커에 닿지 않거나 세션의 컨테이너가 사라졌는데도 헤더가 "준비됨"으로 남던 문제를 고쳤습니다. 그런 상태가 이어지면 "샌드박스에 닿지 않습니다"·"샌드박스 컨테이너가 없습니다"로 바꾸고 서비스 상태를 "확인 불가"로 보여 주며, 언제부터인지와 사유를 함께 보여 주고, 컨테이너가 없을 때는 "샌드박스 다시 올리기" 버튼을 둡니다. 끊긴 도커에 건 사용량 조회가 끝나지 않아 측정이 영영 멈추던 것도 15초 상한으로 막았습니다(트러블슈팅 123).
+ - 요구사항 탭과 현황 탭의 조회가 요청마다 4~5초 CPU를 쓰며 그동안 studio 서버의 다른 요청까지 멈추던 문제를 고쳤습니다. 요구사항마다 모든 테스트 파일을 처음부터 다시 해석하던 것을 파일마다 한 번만 해석하게 했습니다(실제 프로젝트에서 그 부분이 약 2.8초 → 0.06초, 트러블슈팅 122).
+diff --git a/docs/troubleshooting.md b/docs/troubleshooting.md
+index 29cba2d3..9bf6746e 100644
+--- a/docs/troubleshooting.md
++++ b/docs/troubleshooting.md
+@@ -145,6 +145,7 @@
+ - [122. 요구사항·현황 조회가 요청마다 4~5초 CPU를 쓰고 그동안 서버 전체가 멈춤](#122-요구사항현황-조회가-요청마다-45초-cpu를-쓰고-그동안-서버-전체가-멈춤)
+ - [123. 도커가 끊기거나 컨테이너가 사라져도 세션이 "준비됨"으로 남음](#123-도커가-끊기거나-컨테이너가-사라져도-세션이-준비됨으로-남음)
+ - [124. 링크를 거치거나 대소문자만 바꾸면 파일 도구가 숨긴 경로(.git, .env)를 읽고 썼음](#124-링크를-거치거나-대소문자만-바꾸면-파일-도구가-숨긴-경로git-env를-읽고-썼음)
++- [125. 보호 경로·쓰기 범위 검사가 같은 파일의 다른 표기(.., 겹친 /, 대소문자)를 놓침](#125-보호-경로쓰기-범위-검사가-같은-파일의-다른-표기-겹친--대소문자를-놓침)
+ 
+ ---
+ 
+@@ -3965,3 +3966,48 @@ studio를 띄운 뒤 첫 요청은 1.4~1.5초였다(개발 모드의 첫 컴파
+ 
+ ### 배운 점
+ "이름으로 거르는 검사"와 "실제 위치로 거르는 검사"를 따로 두면, 둘 사이를 지나가는 입력이 생긴다. 그리고 이름을 비교하는 코드는 그 이름을 실제로 쓰는 쪽(파일 시스템)과 같은 규칙으로 읽어야 한다 — 글자 그대로의 비교는 대소문자를 구분하지 않는 볼륨에서 검사가 아니었다. 새 코드에 대한 지적을 "새 코드만 고치면 된다"로 받지 않고 같은 시험을 기존 코드에 돌려 본 것이 이 구멍을 찾았다.
++
++## 125. 보호 경로·쓰기 범위 검사가 같은 파일의 다른 표기(.., 겹친 /, 대소문자)를 놓침
++
++**구분:** 같은 종류의 결함을 찾다가 발견 → 재현 → 수정
++
++### 현상
++파일 도구의 숨김 검사가 대소문자만 바꾼 이름에 뚫린 것(트러블슈팅 124)을 고친 뒤, 경로를 문자열로 비교하는 다른 검사를 같은 방법으로 시험했다. 실행 정책의 보호 경로와 쓰기 범위가 뚫려 있었다. 이쪽은 대소문자가 아니어도 됐다.
++
++`protectedPaths: ['.env', '.github/workflows', 'infra', 'migrations']`에서 `write_file`의 판정:
++
++| 경로 | 고치기 전 | 고친 뒤 |
++|---|---|---|
++| `.github/workflows/ci.yml` | 거절 | 거절 |
++| `web/../.github/workflows/ci.yml` | 허용 | 거절 |
++| `.github//workflows/ci.yml` | 허용 | 거절 |
++| `.GITHUB/workflows/ci.yml` | 허용 | 거절 |
++| `Infra/main.tf` | 허용 | 거절 |
++
++`writablePaths: ['web/app/plan-a']`(작업 분해에서 레인마다 주는 쓰기 범위)에서:
++
++| 경로 | 고치기 전 | 고친 뒤 |
++|---|---|---|
++| `web/app/plan-a/x.md` | 허용 | 허용 |
++| `web/app/plan-a/../../../api/Secret.java` | 허용 | 거절 |
++| `web/app/plan-a/../plan-b/x.md` | 허용 | 거절 |
++
++### 원인
++경로 검사(`isProtectedPath`)가 도구가 받은 문자열을 정리하지 않고 접두사로 비교했다. 실제로 쓰는 쪽(작업 공간)은 그 문자열을 정리해서(`path.resolve`) 파일을 찾으므로, 검사와 쓰기가 같은 문자열을 다른 경로로 읽었다.
++
++뒤에서 한 번 더 걸리는 것도 있었다. 작업 공간은 바뀐 파일을 정리된 경로로 기록하고, 게이트의 리뷰 단계가 그 경로로 보호 경로를 다시 본다. 그래서 `..`와 겹친 `/`로 보호 경로에 쓴 것은 호출 전 차단은 지나가도 체크포인트 전에 실패했다. 하지만 대소문자 변형은 작업 공간이 받은 표기 그대로 기록해서 뒤에서도 걸리지 않았고, 쓰기 범위는 뒤에서 다시 보는 자리가 아예 없었다.
++
++### 수정
++- 경로를 비교하기 전에 같은 꼴로 맞춘다(`path-names.ts`의 `canonicalProjectPath`): 구분자를 `/`로, `.`·`..`·겹친 `/`를 정리하고, 조각마다 대소문자·유니코드 정규화 꼴·보이지 않는 문자를 맞춘다. 숨김 검사(트러블슈팅 124)와 같은 함수를 쓴다.
++- 경로 정책이 걸린 쓰기에서 경로가 프로젝트 밖으로 나가면(`../x`, 절대 경로) 범위를 따지기 전에 거절한다.
++- 작업 공간이 **실제 저장 이름**으로 경로를 돌려준다. 대소문자를 바꿔 써도 바뀐 파일 기록은 실제 폴더 이름이라, 뒤의 검사들(리뷰의 보호 경로 확인, 바뀐 파일 → 다시 올릴 서비스)이 같은 이름을 본다.
++
++### 확인
++테스트 10건을 더했다: 경로 꼴 맞추기 2건, 보호 경로의 표기 10가지가 쓰기·수정·삭제에서 모두 거절됨, 닮았을 뿐인 경로(`infrastructure/main.tf`, `docs/infra-notes.md`)는 허용, 쓰기 범위를 `..`로 벗어나면 거절, 프로젝트 밖 경로는 범위 전에 거절, 규칙 쪽 표기가 달라도 같은 범위, 작업 공간이 정리된 경로·실제 폴더 이름으로 기록(뒤의 것은 대소문자를 구분하지 않는 볼륨에서만 확인한다). 전체 테스트 4,021건 통과.
++
++### 한계
++- 서비스 경로 매핑, 작업 분해의 레인 겹침 검사처럼 경로를 비교하는 다른 자리를 모두 훑지는 않았다. 작업 공간이 실제 이름으로 기록하게 한 것이 그 자리들의 입력을 맞춰 주지만, 작업 공간을 거치지 않는 경로 비교는 따로 봐야 한다.
++- 대소문자를 구분하는 볼륨에서 보호 경로와 대소문자만 다른 폴더(`Infra`)를 실제로 따로 쓰는 프로젝트는 그 폴더도 보호 경로로 판정된다.
++
++### 배운 점
++결함 하나를 고치면 같은 생각으로 짠 다른 자리를 같은 시험으로 돌려 봐야 한다. 숨김 검사에서 찾은 "검사하는 쪽과 쓰는 쪽이 경로를 다르게 읽는다"는 문제가 실행 정책에는 더 쉬운 꼴(`..` 한 번)로 있었다.
+diff --git a/packages/agent/src/path-names.test.ts b/packages/agent/src/path-names.test.ts
+new file mode 100644
+index 00000000..f7b78ae8
+--- /dev/null
++++ b/packages/agent/src/path-names.test.ts
+@@ -0,0 +1,94 @@
++import { existsSync } from 'node:fs';
++import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
++import { tmpdir } from 'node:os';
++import path from 'node:path';
++import { describe, expect, it } from 'vitest';
++import { canonicalName, canonicalProjectPath } from './path-names';
++import { checkToolPolicy, isProtectedPath } from './policy';
++import { Workspace } from './workspace';
++
++describe('경로를 비교할 수 있는 꼴로 맞춘다 (트러블슈팅 125)', () => {
++  it('구분자, ., .., 겹친 /를 정리하고 조각마다 대소문자·정규화 꼴·보이지 않는 문자를 맞춘다', () => {
++    expect(canonicalProjectPath('web/../.github/workflows/ci.yml')).toBe('.github/workflows/ci.yml');
++    expect(canonicalProjectPath('.github//workflows/./ci.yml')).toBe('.github/workflows/ci.yml');
++    expect(canonicalProjectPath('.GITHUB\\Workflows\\CI.yml')).toBe('.github/workflows/ci.yml');
++    expect(canonicalProjectPath('./infra/')).toBe('infra');
++    expect(canonicalProjectPath('.')).toBe('');
++    expect(canonicalName('.g\u200cit')).toBe('.git');
++    // NFD로 풀린 한글도 같은 이름이다
++    expect(canonicalName('문서'.normalize('NFD'))).toBe('문서');
++  });
++
++  it('루트 밖으로 나가는 경로와 절대 경로는 꼴이 없다', () => {
++    for (const file of ['..', '../x', 'web/../../x', '/etc/hosts', 'C:/Windows/x']) expect(canonicalProjectPath(file), file).toBeUndefined();
++  });
++});
++
++describe('실행 정책의 경로 검사는 같은 파일의 다른 표기를 놓치지 않는다 (트러블슈팅 125)', () => {
++  const protectedPolicy = { protectedPaths: ['.env', '.github/workflows', 'infra', 'migrations'] };
++  const decide = (file: string, policy: object, tool = 'write_file') => checkToolPolicy(tool, { path: file }, policy, undefined).decision;
++
++  it('보호 경로: .., 겹친 /, 대소문자를 바꾼 표기를 모두 거절한다', () => {
++    for (const file of [
++      '.github/workflows/ci.yml',
++      'web/../.github/workflows/ci.yml',
++      '.github//workflows/ci.yml',
++      '.GITHUB/workflows/ci.yml',
++      'Infra/main.tf',
++      'infra/./main.tf',
++      'migrations/../migrations/V2.sql',
++      '.ENV',
++      '.env.local',
++      'web/app/../../.Env.production',
++    ]) {
++      expect(decide(file, protectedPolicy), file).toBe('deny');
++      expect(decide(file, protectedPolicy, 'edit_file'), file).toBe('deny');
++      expect(decide(file, protectedPolicy, 'delete_file'), file).toBe('deny');
++    }
++  });
++
++  it('보호 경로를 닮았을 뿐인 경로는 그대로 허용한다', () => {
++    for (const file of ['web/app/page.tsx', 'docs/infra-notes.md', 'infrastructure/main.tf', 'web/migrations-helper.ts', 'env.md']) expect(decide(file, protectedPolicy), file).toBe('allow');
++  });
++
++  it('쓰기 범위: ..로 범위를 벗어나는 경로를 거절한다', () => {
++    const scoped = { writablePaths: ['web/app/plan-a'] };
++    expect(decide('web/app/plan-a/x.md', scoped)).toBe('allow');
++    expect(decide('web/app/plan-a/sub/../y.md', scoped)).toBe('allow');
++    expect(decide('WEB/app/Plan-A/x.md', scoped)).toBe('allow');
++    for (const file of ['web/app/plan-a/../../../api/Secret.java', 'web/app/plan-a/../plan-b/x.md', 'web/app/plan-ab/x.md']) expect(decide(file, scoped), file).toBe('deny');
++  });
++
++  it('프로젝트 밖으로 나가는 경로는 범위를 따지기 전에 거절한다', () => {
++    expect(checkToolPolicy('write_file', { path: '../outside.txt' }, protectedPolicy, undefined)).toMatchObject({ decision: 'deny', reason: 'path leaves the project' });
++    expect(checkToolPolicy('write_file', { path: '/etc/hosts' }, { writablePaths: ['web'] }, undefined)).toMatchObject({ decision: 'deny', reason: 'path leaves the project' });
++  });
++
++  it('규칙 쪽의 표기가 달라도 같은 범위다', () => {
++    expect(isProtectedPath('infra/main.tf', './Infra/')).toBe(true);
++    expect(isProtectedPath('.github/workflows/ci.yml', '.github\\workflows')).toBe(true);
++    expect(isProtectedPath('web/x.ts', '.')).toBe(true);
++  });
++});
++
++describe('작업 공간은 바뀐 파일을 실제 저장 이름으로 기록한다 (트러블슈팅 125)', () => {
++  it('..와 겹친 /가 든 경로로 써도 정리된 경로로 기록한다', async () => {
++    const root = await mkdtemp(path.join(tmpdir(), 'path-names-'));
++    await mkdir(path.join(root, 'web', 'app'), { recursive: true });
++    const workspace = new Workspace(root);
++    await workspace.write('web/app/../app//page.tsx', 'export default function Page() {}');
++    expect(workspace.changedFiles()).toEqual(['web/app/page.tsx']);
++  });
++
++  it('대소문자를 구분하지 않는 볼륨에서는 대소문자를 바꿔 써도 실제 폴더 이름으로 기록한다', async () => {
++    const root = await mkdtemp(path.join(tmpdir(), 'path-names-'));
++    await mkdir(path.join(root, 'web', 'app'), { recursive: true });
++    await writeFile(path.join(root, 'web', 'app', 'page.tsx'), 'old');
++    // 이 볼륨이 대소문자를 구분하면(리눅스 CI) 다른 폴더가 새로 생기는 것이 맞으므로 확인할 것이 없다
++    if (!existsSync(path.join(root, 'WEB', 'APP'))) return;
++    const workspace = new Workspace(root);
++    await workspace.write('WEB/App/page.tsx', 'new');
++    await workspace.write('Web/APP/New.tsx', 'x');
++    expect(workspace.changedFiles()).toEqual(['web/app/New.tsx', 'web/app/page.tsx']);
++  });
++});
+diff --git a/packages/agent/src/path-names.ts b/packages/agent/src/path-names.ts
+new file mode 100644
+index 00000000..54551f80
+--- /dev/null
++++ b/packages/agent/src/path-names.ts
+@@ -0,0 +1,32 @@
++import path from 'node:path';
++
++/**
++ * 경로 이름을 비교할 때 쓰는 꼴(트러블슈팅 124·125). 검사하는 쪽(문자열 비교)과 쓰는 쪽(파일 시스템)이 이름을 다르게 읽으면
++ * 같은 파일을 가리키는 다른 표기가 검사를 지나간다. 숨김 검사(workspace.ts)와 실행 정책(policy.ts)이 같은 규칙을 쓰도록 한곳에 둔다.
++ */
++
++/**
++ * 이름 한 조각을 파일 시스템이 같은 것으로 볼 수 있는 꼴로 맞춘다. macOS와 Windows의 기본 볼륨은 대소문자를 구분하지 않아
++ * `.GIT`·`.Env`가 `.git`·`.env`와 같은 항목이다. 유니코드 정규화 꼴과, HFS+가 이름을 비교할 때 무시하는 보이지 않는 문자
++ * (git이 `.git`을 지킬 때 거르는 것과 같은 범위)도 함께 맞춘다.
++ * 대소문자를 구분하는 볼륨에서는 `.GIT`이 다른 폴더지만, 그런 이름까지 같은 것으로 보는 쪽이 지나치는 것보다 낫다
++ */
++export function canonicalName(segment: string): string {
++  return segment
++    .normalize('NFC')
++    .replace(/[‌-‏‪-‮⁪-⁯﻿]/g, '')
++    .toLowerCase();
++}
++
++/**
++ * 프로젝트 루트 기준 상대 경로를 비교할 수 있는 꼴로 맞춘다: 구분자를 `/`로, `.`·`..`·겹친 `/`를 정리하고, 조각마다 canonicalName.
++ * 루트 자체는 빈 문자열이다. 루트 밖으로 나가거나 절대 경로면 undefined — 부르는 쪽이 거절한다
++ */
++export function canonicalProjectPath(file: string): string | undefined {
++  const slashed = file.replaceAll('\\', '/');
++  if (slashed.startsWith('/') || /^[A-Za-z]:\//.test(slashed)) return undefined;
++  const normalized = path.posix.normalize(slashed).replace(/\/$/, '');
++  if (normalized === '.' || normalized === '') return '';
++  if (normalized === '..' || normalized.startsWith('../')) return undefined;
++  return normalized.split('/').map(canonicalName).join('/');
++}
+diff --git a/packages/agent/src/policy.ts b/packages/agent/src/policy.ts
+index 2ea7c191..40563786 100644
+--- a/packages/agent/src/policy.ts
++++ b/packages/agent/src/policy.ts
+@@ -1,3 +1,4 @@
++import { canonicalProjectPath } from './path-names';
+ import path from 'node:path';
+ 
+ /** 도구 호출 전에 실행기에서 판단하는 정책. 모델 프롬프트의 지침과 달리 우회할 수 없다. */
+@@ -63,6 +64,11 @@ export function checkToolPolicy(
+     return { tool, decision: 'deny', reason: `tool '${tool}' is not in the allowed tool list` };
+   }
+ 
++  // 경로 정책이 있는데 경로가 프로젝트 밖으로 나가면(`../x`, 절대 경로) 범위를 따질 것도 없이 거절한다
++  if (PATH_WRITE_TOOLS.has(tool) && (policy?.writablePaths || policy?.protectedPaths?.length) && canonicalProjectPath(fileInput(input)) === undefined) {
++    return { tool, decision: 'deny', reason: 'path leaves the project' };
++  }
++
+   if (PATH_WRITE_TOOLS.has(tool) && policy?.writablePaths) {
+     const file = fileInput(input);
+     if (!policy.writablePaths.some((candidate) => isProtectedPath(file, candidate))) {
+@@ -120,9 +126,15 @@ function fileInput(input: unknown): string {
+ 
+ /** 도구 호출 전 차단, 리뷰 단계의 사후 확인, Pi 확장이 같은 규칙으로 보호 경로를 판정하도록 공유한다 */
+ export function isProtectedPath(file: string, candidate: string): boolean {
+-  file = file.replaceAll('\\', '/').replace(/^\.\//, '');
+-  const normalized = candidate.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/$/, '');
+-  return file === normalized || file.startsWith(`${normalized}/`) || (normalized.startsWith('.') && file.startsWith(`${normalized}.`));
++  // 받은 문자열을 그대로 접두사로 비교하면 같은 파일의 다른 표기가 지나간다: `web/../.github/workflows/x`, `.github//workflows/x`,
++  // 그리고 대소문자를 구분하지 않는 볼륨의 `.GITHUB/workflows/x`(트러블슈팅 125). 둘 다 같은 꼴로 맞춘 뒤 비교한다
++  const target = canonicalProjectPath(file);
++  const rule = canonicalProjectPath(candidate);
++  // 루트 밖으로 나가는 경로는 어느 범위에도 속하지 않는다. 그런 경로의 거절은 checkToolPolicy와 작업 공간이 따로 한다
++  if (target === undefined || rule === undefined) return false;
++  // 프로젝트 전체를 가리키는 규칙(`.`)은 모든 경로를 덮는다
++  if (rule === '') return true;
++  return target === rule || target.startsWith(`${rule}/`) || (rule.startsWith('.') && target.startsWith(`${rule}.`));
+ }
+ 
+ function splitRule(rule: string): string[] {
+diff --git a/packages/agent/src/workspace.ts b/packages/agent/src/workspace.ts
+index dff10a22..1a444c03 100644
+--- a/packages/agent/src/workspace.ts
++++ b/packages/agent/src/workspace.ts
+@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
+ import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
+ import { lstat, mkdir, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+ import path from 'node:path';
++import { canonicalName } from './path-names';
+ 
+ /** 에이전트가 읽거나 쓰면 안 되는 디렉터리. 생성물이거나 거대하거나 비밀이 들어 있다 */
+ const DENIED_SEGMENTS = new Set(['.git', 'node_modules', '.next', 'build', '.gradle', '.venv', '__pycache__']);
+@@ -12,19 +13,6 @@ const DENIED_FILES = [/^\.env(\..*)?$/];
+  */
+ const ENV_TEMPLATE_FILE = /^\.env(\.[\w-]+)*\.(example|sample|template|dist)$/;
+ 
+-/**
+- * 이름을 파일 시스템이 같은 것으로 볼 수 있는 꼴로 맞춘다(트러블슈팅 124). macOS와 Windows의 기본 볼륨은 대소문자를 구분하지 않아
+- * `.GIT`·`.Env`가 `.git`·`.env`와 같은 항목이다. 이름을 글자 그대로 비교하면 숨김 검사를 대소문자만 바꿔 지나간다.
+- * 유니코드 정규화 꼴과, HFS+가 이름을 비교할 때 무시하는 보이지 않는 문자(git이 `.git`을 지킬 때 거르는 것과 같은 범위)도 함께 맞춘다.
+- * 대소문자를 구분하는 볼륨에서는 `.GIT`이 다른 폴더지만, 그런 이름까지 숨기는 쪽이 지나치는 것보다 낫다
+- */
+-function canonicalName(segment: string): string {
+-  return segment
+-    .normalize('NFC')
+-    .replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g, '')
+-    .toLowerCase();
+-}
+-
+ function isDeniedFileName(segment: string): boolean {
+   const name = canonicalName(segment);
+   return DENIED_FILES.some((pattern) => pattern.test(name)) && !ENV_TEMPLATE_FILE.test(name);
+@@ -376,7 +364,13 @@ export class Workspace {
+       throw new WorkspaceError(`${file}: 생성물이나 비밀 파일 경로는 다룰 수 없습니다`);
+     }
+ 
+-    return absolute;
++    // 실제 저장 이름으로 돌려준다(트러블슈팅 125). 받은 표기 그대로 돌려주면 바뀐 파일 기록이 `WEB/app/page.tsx`처럼 남아,
++    // 뒤의 검사들(보호 경로의 사후 확인, 바뀐 파일 → 다시 올릴 서비스)이 같은 파일을 다른 이름으로 본다.
++    // 링크는 위에서 걸렀으므로 실제 이름과 받은 이름의 차이는 대소문자·정규화 꼴뿐이다. 아직 없는 조각은 받은 그대로 둔다
++    const stored = path.relative(native(this.root, realRoot), native(existing, realExisting));
++    // 실제 이름을 얻지 못해 어긋난 값이 나오면(루트 밖으로 나가는 상대 경로) 받은 경로를 그대로 쓴다. 위의 확인은 이미 지났다
++    if (stored === '..' || stored.startsWith(`..${path.sep}`) || path.isAbsolute(stored)) return absolute;
++    return path.join(this.root, stored, path.relative(existing, absolute));
+   }
+ 
+   /** 바깥에서 온 경로를 루트 기준 상대 경로로 정규화한다. 루트 밖 경로는 거부한다 */

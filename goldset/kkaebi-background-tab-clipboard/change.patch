@@ -1,0 +1,397 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 1e3b89b..3713cc6 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -4,6 +4,9 @@
+ 
+ ## [아직 릴리스하지 않음]
+ 
++- 진행 표시(OSC 9;4): 탭 줄의 그 탭 아래(탭이 하나면 창 맨 위)에 막대를 그립니다. 보통·오류·끝 모름·멈춤을 색으로 가르고, 15초 소식이 없으면 지웁니다.
++- 클립보드 쓰기(OSC 52)를 기본으로 허용합니다(AI CLI의 `/copy`). 읽기는 기본 금지. `clipboard-write`·`clipboard-read`.
++
+ - kitty 키보드 프로토콜(1단계 모호한 키 구분, 8단계 모든 키를 이스케이프로): Claude Code에서 Shift+Enter가 줄바꿈이 됩니다. 프로그램의 `CSI ? u` 질의에 답합니다.
+ 
+ - Ghostty 없이 혼자 섭니다: 테마 905개(iTerm2-Color-Schemes)를 앱에 넣었고, 테마 이름은 띄어쓰기·대소문자를 무시합니다. Ghostty 설정 읽기는 기본으로 끕니다(`import-ghostty = true`로 켬). `--list-themes`(ADR-006).
+diff --git a/SECURITY.md b/SECURITY.md
+index 3b06057..170e206 100644
+--- a/SECURITY.md
++++ b/SECURITY.md
+@@ -7,4 +7,5 @@
+ ## 이 프로젝트의 보안 경계
+ 
+ - **제어 소켓**: 같은 사용자만 쓸 수 있는 폴더(0700)의 Unix 소켓입니다. 소켓에 붙으면 탭에 글을 넣을 수 있으므로, 그 사용자의 셸 권한과 같습니다.
+-- **OSC 문자열**: 터미널에 찍히는 글(원격 서버, 남이 만든 파일의 `cat` 포함)은 알림을 띄울 수 있습니다. 알림 문자열은 길이를 자르고 제어 문자를 지운 뒤 인자 배열로만 넘깁니다. 클립보드 쓰기(OSC 52)는 기본으로 끕니다.
++- **OSC 문자열**: 터미널에 찍히는 글(원격 서버, 남이 만든 파일의 `cat` 포함)은 알림을 띄울 수 있습니다. 알림 문자열은 길이를 자르고 제어 문자를 지운 뒤 인자 배열로만 넘깁니다.
++- **클립보드(OSC 52)**: 쓰기는 기본으로 허용합니다(Ghostty 기본과 같고, AI CLI의 `/copy`가 씁니다). 그래서 터미널에 찍힌 글이 클립보드를 바꿀 수 있습니다(1MiB까지). 끄려면 `clipboard-write = deny`. 읽기는 기본으로 막습니다. 켜면(`clipboard-read = allow`) 터미널에 글을 찍을 수 있는 누구나 클립보드를 읽을 수 있습니다.
+diff --git a/crates/bt-app/src/app.rs b/crates/bt-app/src/app.rs
+index 4817d64..a425351 100644
+--- a/crates/bt-app/src/app.rs
++++ b/crates/bt-app/src/app.rs
+@@ -69,9 +69,18 @@ pub struct Tab {
+     pub cwd: Option<std::path::PathBuf>,
+     /// 마지막으로 데스크톱 알림을 띄운 때(탭마다 묶는다)
+     last_desktop: Option<Instant>,
++    /// 진행 표시(OSC 9;4): (상태, 퍼센트, 받은 때). 15초 동안 새 소식이 없으면 지운다(Ghostty와 같다)
++    pub progress: Option<(u8, u8, Instant)>,
+ }
+ 
+ impl Tab {
++    /// 아직 살아 있는 진행 표시(상태, 퍼센트)
++    fn live_progress(&self) -> Option<(u8, u8)> {
++        self.progress
++            .filter(|(_, _, at)| at.elapsed() < Duration::from_secs(15))
++            .map(|(s, p, _)| (s, p))
++    }
++
+     /// 탭 줄·창 제목에 쓸 이름: 셸이 보낸 제목 → 전경 프로세스 이름
+     fn display_title(&self) -> String {
+         if !self.title.is_empty() {
+@@ -287,6 +296,8 @@ impl App {
+                 bt_core::config::CursorStyle::BlockHollow => CursorShape::HollowBlock,
+             }),
+             cursor_blink: self.config.cursor_blink.unwrap_or(false),
++            clipboard_write: self.config.clipboard_write,
++            clipboard_read: self.config.clipboard_read,
+             ..options
+         };
+         // 탭 안의 btctl·훅이 이 터미널과 이 탭을 찾게 한다
+@@ -308,6 +319,7 @@ impl App {
+                     unread: false,
+                     cwd: None,
+                     last_desktop: None,
++                    progress: None,
+                 });
+                 self.active = self.tabs.len() - 1;
+                 // 탭이 하나에서 둘이 되면 탭 줄이 생겨 격자가 줄어든다
+@@ -628,6 +640,11 @@ impl App {
+         let theme = self.config.theme.clone();
+         let (gx, gy, _, _) = self.grid_rect();
+         let screen = self.active_tab().map(|t| t.session.snapshot());
++        let single_progress = if self.tabs.len() == 1 {
++            self.tabs[0].live_progress()
++        } else {
++            None
++        };
+         let labels: Vec<tabbar::TabLabel> = if self.tabs.len() > 1 {
+             self.tabs
+                 .iter()
+@@ -636,6 +653,7 @@ impl App {
+                     title: t.display_title(),
+                     active: i == self.active,
+                     unread: t.unread,
++                    progress: t.live_progress(),
+                 })
+                 .collect()
+         } else {
+@@ -664,6 +682,9 @@ impl App {
+             canvas.clear(bg);
+             if !labels.is_empty() {
+                 tabbar::draw(&mut canvas, fonts, &theme, &labels);
++            } else if let Some(p) = single_progress {
++                // 탭이 하나면 창 맨 위에 얇게(Ghostty와 같은 자리)
++                tabbar::draw_progress(&mut canvas, &theme, 0, 0, size.width, p, fonts.metrics().stroke * 3);
+             }
+             if let Some(screen) = &screen {
+                 let cells = to_draw_cells(screen);
+@@ -832,8 +853,27 @@ impl ApplicationHandler<UserEvent> for App {
+                         self.close_tab(idx, event_loop);
+                         return;
+                     }
+-                    // 진행 표시(OSC 9;4)는 아직 그리지 않는다
+-                    SessionEvent::Bell | SessionEvent::Output | SessionEvent::Progress { .. } => {}
++                    SessionEvent::Progress { state, percent } => {
++                        self.tabs[idx].progress = (state != 0).then(|| (state, percent, Instant::now()));
++                    }
++                    SessionEvent::ClipboardStore(text) => {
++                        // 프로그램이 OSC 52로 보낸 글(Claude Code의 /copy 등). 지나치게 큰 것은 받지 않는다
++                        if text.len() <= 1024 * 1024 {
++                            if let Some(cb) = self.clipboard.as_mut() {
++                                let _ = cb.set_text(text);
++                            }
++                        }
++                    }
++                    SessionEvent::ClipboardLoad(reply) => {
++                        // clipboard-read = allow일 때만 엔진이 이 사건을 낸다
++                        let text = self
++                            .clipboard
++                            .as_mut()
++                            .and_then(|cb| cb.get_text().ok())
++                            .unwrap_or_default();
++                        self.tabs[idx].session.write(reply.format(&text).as_bytes());
++                    }
++                    SessionEvent::Bell | SessionEvent::Output => {}
+                 }
+                 self.request_redraw();
+             }
+@@ -1050,7 +1090,17 @@ impl ApplicationHandler<UserEvent> for App {
+         // 1초마다 전경 프로세스를 본다(사이드바 이름, 에이전트 알아보기)
+         let now = Instant::now();
+         if now >= self.next_poll {
+-            if self.poll_foreground() {
++            // 15초 넘게 소식이 없는 진행 표시는 지운다
++            let mut expired = false;
++            for t in &mut self.tabs {
++                if t.progress
++                    .is_some_and(|(_, _, at)| at.elapsed() >= Duration::from_secs(15))
++                {
++                    t.progress = None;
++                    expired = true;
++                }
++            }
++            if self.poll_foreground() || expired {
+                 self.request_redraw();
+             }
+             self.next_poll = now + Duration::from_secs(1);
+diff --git a/crates/bt-app/src/tabbar.rs b/crates/bt-app/src/tabbar.rs
+index 9746316..8d60afb 100644
+--- a/crates/bt-app/src/tabbar.rs
++++ b/crates/bt-app/src/tabbar.rs
+@@ -10,6 +10,30 @@ pub struct TabLabel {
+     pub active: bool,
+     /// 보지 않은 알림(OSC 9·99·777, 벨)이 있다
+     pub unread: bool,
++    /// 진행 표시(OSC 9;4): (상태 1 보통·2 오류·3 끝 모름·4 멈춤, 퍼센트)
++    pub progress: Option<(u8, u8)>,
++}
++
++/// 진행 막대를 (x, y)에서 폭 w로 그린다. 끝을 모르면(3) 가운데 3분의 1을 칠한다
++pub fn draw_progress(canvas: &mut Canvas, theme: &Theme, x: i32, y: i32, w: u32, p: (u8, u8), h: u32) {
++    let (state, percent) = p;
++    let color = match state {
++        2 => theme.palette[1],
++        4 => theme.palette[3],
++        _ => theme.palette[4],
++    };
++    let h = h.max(2);
++    canvas.fill_rect(x, y, w, h, theme.background.mix(theme.foreground, 0.12));
++    match state {
++        3 => canvas.fill_rect(x + w as i32 / 3, y, w / 3, h, color),
++        _ => canvas.fill_rect(
++            x,
++            y,
++            (w as f32 * percent.min(100) as f32 / 100.0).round() as u32,
++            h,
++            color,
++        ),
++    }
+ }
+ 
+ /// 탭 하나의 최대 폭(셀 수)
+@@ -61,6 +85,17 @@ pub fn draw(canvas: &mut Canvas, fonts: &mut Fonts, theme: &Theme, tabs: &[TabLa
+             if tab.active { text } else { dim },
+             false,
+         );
++        if let Some(p) = tab.progress {
++            draw_progress(
++                canvas,
++                theme,
++                x,
++                h as i32 - (m.stroke * 3) as i32 - 1,
++                w,
++                p,
++                m.stroke * 3,
++            );
++        }
+         if tab.unread {
+             dot(canvas, x + cw, h as i32 / 2, (cw / 3).max(2), theme.palette[3]);
+         }
+diff --git a/crates/bt-core/src/config.rs b/crates/bt-core/src/config.rs
+index 65b4deb..1cc61c6 100644
+--- a/crates/bt-core/src/config.rs
++++ b/crates/bt-core/src/config.rs
+@@ -92,6 +92,10 @@ pub struct Config {
+     pub keybinds: Vec<String>,
+     /// 셸이 마우스 모드를 켠 채 끝났을 때 셸로 돌아오면 끈다(#24)
+     pub mouse_reset_on_shell: bool,
++    /// OSC 52로 프로그램이 클립보드에 쓰는 것을 허용(Ghostty 기본 allow)
++    pub clipboard_write: bool,
++    /// OSC 52로 프로그램이 클립보드를 읽는 것을 허용(기본 금지. Ghostty 기본은 ask)
++    pub clipboard_read: bool,
+     pub warnings: Vec<String>,
+     /// 실제로 읽은 파일
+     pub sources: Vec<PathBuf>,
+@@ -123,6 +127,8 @@ impl Default for Config {
+             title: None,
+             keybinds: Vec::new(),
+             mouse_reset_on_shell: true,
++            clipboard_write: true,
++            clipboard_read: false,
+             warnings: Vec::new(),
+             sources: Vec::new(),
+         }
+@@ -497,6 +503,17 @@ impl Config {
+             }
+             "title" => self.title = Some(v.to_string()).filter(|s| !s.is_empty()),
+             "keybind" => self.keybinds.push(v.to_string()),
++            "clipboard-write" => match v {
++                "allow" | "true" => self.clipboard_write = true,
++                "deny" | "false" => self.clipboard_write = false,
++                _ => bad(warnings),
++            },
++            // ask는 아직 물을 창이 없어 금지로 본다
++            "clipboard-read" => match v {
++                "allow" | "true" => self.clipboard_read = true,
++                "deny" | "false" | "ask" => self.clipboard_read = false,
++                _ => bad(warnings),
++            },
+             "mouse-reset-on-shell" => self.mouse_reset_on_shell = parse_bool(v).unwrap_or(true),
+             other => {
+                 // Ghostty에만 있는 키는 조용히 넘기지 않고 알린다
+@@ -593,8 +610,6 @@ const KNOWN_IGNORED: &[&str] = &[
+     "unfocused-split-opacity",
+     "minimum-contrast",
+     "link-url",
+-    "clipboard-read",
+-    "clipboard-write",
+     "clipboard-paste-protection",
+     "resize-overlay",
+     "gtk-titlebar",
+diff --git a/crates/bt-term/src/lib.rs b/crates/bt-term/src/lib.rs
+index e34e470..84403ad 100644
+--- a/crates/bt-term/src/lib.rs
++++ b/crates/bt-term/src/lib.rs
+@@ -13,4 +13,4 @@ pub use input::{
+ pub use notify::{Notification, Signal};
+ pub use process::Foreground;
+ pub use screen::{Cell, CellFlags, Cursor, CursorShape, Modes, Screen};
+-pub use session::{Emulator, EventSink, GridSize, SelectKind, Session, SessionEvent, SpawnOptions};
++pub use session::{ClipboardReply, Emulator, EventSink, GridSize, SelectKind, Session, SessionEvent, SpawnOptions};
+diff --git a/crates/bt-term/src/session.rs b/crates/bt-term/src/session.rs
+index 1c62266..1c7615d 100644
+--- a/crates/bt-term/src/session.rs
++++ b/crates/bt-term/src/session.rs
+@@ -93,6 +93,9 @@ pub struct SpawnOptions {
+     /// 프로그램이 DECSCUSR로 바꾸기 전의 커서 모양(설정 cursor-style)
+     pub cursor_shape: Option<CursorShape>,
+     pub cursor_blink: bool,
++    /// OSC 52 쓰기·읽기 허용(설정 clipboard-write·clipboard-read)
++    pub clipboard_write: bool,
++    pub clipboard_read: bool,
+ }
+ 
+ /// 세션이 앱에 알리는 일. 읽기 스레드에서 불린다
+@@ -113,12 +116,40 @@ pub enum SessionEvent {
+         state: u8,
+         percent: u8,
+     },
++    /// 프로그램이 OSC 52로 클립보드에 쓰려 한다
++    ClipboardStore(String),
++    /// 프로그램이 OSC 52로 클립보드를 읽으려 한다. 앱이 `reply`로 답을 만들어 PTY에 쓴다
++    ClipboardLoad(ClipboardReply),
+     /// 프로세스가 끝났다. 종료 코드를 모르면 없다
+     Exited(Option<u32>),
+ }
+ 
+ pub type EventSink = Arc<dyn Fn(SessionEvent) + Send + Sync>;
+ 
++/// OSC 52 읽기에 답을 만드는 함수(엔진이 준다). 클립보드 글을 넣으면 PTY에 쓸 이스케이프가 나온다
++#[derive(Clone)]
++pub struct ClipboardReply(Arc<dyn Fn(&str) -> String + Send + Sync>);
++
++impl ClipboardReply {
++    pub fn format(&self, text: &str) -> String {
++        (self.0)(text)
++    }
++}
++
++impl std::fmt::Debug for ClipboardReply {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.write_str("ClipboardReply")
++    }
++}
++
++impl PartialEq for ClipboardReply {
++    fn eq(&self, _: &Self) -> bool {
++        false
++    }
++}
++
++impl Eq for ClipboardReply {}
++
+ type Writer = Arc<Mutex<Box<dyn Write + Send>>>;
+ 
+ /// VT 엔진이 요구하는 이벤트 받이. 응답(장치 속성 등)은 PTY에 바로 쓴다
+@@ -162,7 +193,10 @@ impl EventListener for Listener {
+                 let mut w = self.writer.lock();
+                 let _ = w.write_all(reply.as_bytes());
+             }
+-            // OSC 52는 끈다(SECURITY.md). 나머지는 앱이 쓰지 않는다
++            // OSC 52 쓰기: 앱이 클립보드에 넣는다(설정 clipboard-write, SECURITY.md)
++            VtEvent::ClipboardStore(_, text) => (self.sink)(SessionEvent::ClipboardStore(text)),
++            // OSC 52 읽기: 설정 clipboard-read = allow일 때만 엔진이 이 사건을 낸다. 앱이 클립보드를 읽어 답한다
++            VtEvent::ClipboardLoad(_, format) => (self.sink)(SessionEvent::ClipboardLoad(ClipboardReply(format))),
+             _ => {}
+         }
+     }
+@@ -242,7 +276,12 @@ impl Session {
+             } else {
+                 options.scrollback
+             },
+-            osc52: Osc52::Disabled,
++            osc52: match (options.clipboard_write, options.clipboard_read) {
++                (true, true) => Osc52::CopyPaste,
++                (true, false) => Osc52::OnlyCopy,
++                (false, true) => Osc52::OnlyPaste,
++                (false, false) => Osc52::Disabled,
++            },
+             // Claude Code 등이 Shift+Enter를 받으려고 켠다(#41)
+             kitty_keyboard: true,
+             default_cursor_style: VtCursorStyle {
+diff --git a/crates/bt-term/tests/session.rs b/crates/bt-term/tests/session.rs
+index 48f9793..4df9f17 100644
+--- a/crates/bt-term/tests/session.rs
++++ b/crates/bt-term/tests/session.rs
+@@ -144,3 +144,34 @@ fn kitty_keyboard_query_gets_an_answer_like_claude_code_expects() {
+     let text = s.snapshot().text();
+     assert!(text.contains("ans=1b5b3f3175"), "ESC [ ? 1 u 가 와야 한다: {text}");
+ }
++
++#[test]
++fn osc52_write_reaches_the_app_only_when_allowed() {
++    let run = |allow: bool| {
++        let (tx, rx) = channel();
++        let tx = std::sync::Mutex::new(tx);
++        let sink = Arc::new(move |e: SessionEvent| {
++            let _ = tx.lock().unwrap().send(e);
++        });
++        let opts = SpawnOptions {
++            program: Some("/bin/sh".into()),
++            // "복사됨"을 base64로
++            args: vec!["-c".into(), "printf '\\033]52;c;67O17IKs65CoCg==\\007'".into()],
++            clipboard_write: allow,
++            ..Default::default()
++        };
++        let _s = Session::spawn(opts, GridSize::new(20, 3), Theme::default(), sink).unwrap();
++        let mut got = None;
++        let deadline = Instant::now() + Duration::from_secs(5);
++        while Instant::now() < deadline {
++            match rx.recv_timeout(Duration::from_millis(100)) {
++                Ok(SessionEvent::ClipboardStore(t)) => got = Some(t),
++                Ok(SessionEvent::Exited(_)) => break,
++                _ => {}
++            }
++        }
++        got
++    };
++    assert_eq!(run(true).as_deref(), Some("복사됨\n"));
++    assert_eq!(run(false), None, "꺼져 있으면 클립보드에 닿지 않는다");
++}
+diff --git a/docs/configuration.md b/docs/configuration.md
+index be066c4..2596b8d 100644
+--- a/docs/configuration.md
++++ b/docs/configuration.md
+@@ -58,11 +58,13 @@ config-file = ?~/.config/b-terminal/local   # ?가 붙으면 없어도 된다
+ | `keybind` | `트리거=동작` | 아래 표 | 아래 "키 묶음" |
+ | `config-file` | 경로(`?` 붙이면 선택) | | 그 자리에서 읽어 넣음. 8단계까지 |
+ | `import-ghostty` | `true` / `false` | `false` | b-terminal 키. Ghostty 설정을 옮겨 올 때 |
++| `clipboard-write` | `allow` / `deny` | `allow` | 프로그램이 OSC 52로 클립보드에 쓰기(AI CLI의 `/copy`) |
++| `clipboard-read` | `allow` / `deny` / `ask` | `deny` | 프로그램이 OSC 52로 클립보드 읽기. `ask`는 아직 묻는 창이 없어 `deny`로 봅니다 |
+ | `mouse-reset-on-shell` | `true` / `false` | `true` | b-terminal 키. 프로그램이 마우스 모드를 켠 채 끝나 셸로 돌아오면 끈다([문제 해결 1](troubleshooting.md#1-셸에-3515353583235가-쏟아지고-command-not-found가-줄줄이-뜬다)) |
+ 
+ ### 받기만 하고 쓰지 않는 Ghostty 키
+ 
+-경고 없이 넘깁니다: `font-feature`, `font-thicken`, `background-opacity`, `background-blur`, `window-decoration`, `window-theme`, `window-save-state`, `macos-titlebar-style`, `macos-icon`, `confirm-close-surface`, `shell-integration`, `auto-update`, `minimum-contrast`, `clipboard-read`·`clipboard-write`, `unfocused-split-opacity` 등. 그 밖의 키는 경고합니다.
++경고 없이 넘깁니다: `font-feature`, `font-thicken`, `background-opacity`, `background-blur`, `window-decoration`, `window-theme`, `window-save-state`, `macos-titlebar-style`, `macos-icon`, `confirm-close-surface`, `shell-integration`, `auto-update`, `minimum-contrast`, `unfocused-split-opacity` 등. 그 밖의 키는 경고합니다.
+ 
+ ## 키 묶음
+ 

@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: fixed-banner-overlaps-header
+    path: apps/studio/components/dev-status-banner.tsx
+    start_line: 68
+    end_line: 68
+    category: ui
+    note: '배너를 fixed로 맨 위에 띄워 자리를 차지하지 않는다. 각 페이지의 머리 줄과 같은 자리에 겹쳐 글자를 가린다. 고친 커밋 08b069709.'

@@ -1,0 +1,9 @@
+version: 1
+approved_by: []
+findings:
+  - id: retry-without-serializing
+    path: crates/bt-term/src/session.rs
+    start_line: 618
+    end_line: 618
+    category: concurrency
+    note: '여러 스레드가 동시에 openpty를 부르는 것이 실패의 원인인데 호출을 줄 세우지 않고 짧게(합 18ms) 다시 시도만 한다. 부하에서는 다섯 번이 모두 실패한다. 고친 커밋 47acd28d3.'
