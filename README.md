@@ -7,6 +7,65 @@
 - 리뷰 결과는 머지·revert 같은 사람의 후속 행동으로 다시 채점한다
 - `bot-record` 1단계(리뷰 봇 측정 루프)의 구현 저장소다. 설계 원본은 `ai-workkit/bot-record`의 `areas/01-review/README.md`
 
+## 구조와 기술
+
+<!-- archdeck:figure -->
+<a href="README-diagrams/review-bot-tech.svg#gh-light-mode-only"><img alt="review-bot의 구조와 기술" src="README-diagrams/review-bot-tech.svg"></a><a href="README-diagrams/review-bot-tech.dark.svg#gh-dark-mode-only" style="display:none"><img alt="review-bot의 구조와 기술" src="README-diagrams/review-bot-tech.dark.svg"></a>
+
+<details><summary>dg</summary>
+
+```dg
+fig review-bot-tech "review-bot의 구조와 기술" box=row
+cols a b c d e
+rows r1 r2 r3 r4
+zone wf "재사용 워크플로(GitHub Actions)" kind=ours : test analyze publish
+zone wk "주간 워크플로(GitHub Actions)" kind=ours : collect weekly
+node pr "호출 저장소의 PR" "workflow_call" icon=org col=a row=r1
+node test "test job" "bash, jq" icon=quality col=b row=r1
+node analyze "analyze job" "Go CLI reviewbot" icon=server col=c row=r1
+node publish "publish job" "reviewbot, gh CLI" icon=endpoint col=d row=r1
+node review "PR 리뷰 댓글" "GitHub REST API" icon=screen col=e row=r1
+node rules "규칙과 프롬프트" "YAML, Markdown" icon=contract col=b row=r2
+node model "지적·검증 모델" "제공자 어댑터" icon=model st=plan col=c row=r2
+node runs "판정 결과" "JSON, Actions artifact" icon=file col=d row=r2
+node collect "주간 수집 job" "reviewbot, git, gh CLI" icon=pipeline col=c row=r3
+node records "주간 기록과 라벨" "JSON, YAML" icon=storage col=c row=r4
+node weekly "주간 개선 job" "reviewbot, gh CLI" icon=pipeline col=d row=r3
+node proposal "규칙 개선 PR" "Markdown" icon=approve col=e row=r3
+pr -> test "pull_request" k=ctrl
+test -> analyze "JSON"
+rules -> analyze "파일" k=rule
+analyze -> model "API"
+analyze -> publish "JSON"
+publish -> review "HTTPS" k=ctrl
+publish -> runs "JSON"
+runs -> collect "artifact"
+collect -> records "사람이 PR"
+records -> weekly "파일" k=rule
+weekly -> proposal "HTTPS" k=ctrl
+legend line data "데이터"
+legend line rule "읽기"
+legend line ctrl "운영 전"
+legend st plan "계획"
+```
+
+</details>
+<!-- /archdeck:figure -->
+
+「운영 전」은 GitHub에서 아직 실행해 보지 않은 연결이다. 모델 제공자 어댑터가 없어 지금은 analyze job이 실패하고, 그 뒤의 게시와 판정 결과도 아직 없다.
+
+| 무엇 | 기술 | 쓰는 곳 |
+|---|---|---|
+| 실행 환경 | GitHub Actions 재사용 워크플로(`workflow_call`)와 예약 워크플로 | `.github/workflows/` |
+| 검사·게시 내용·채점 | Go CLI `reviewbot`. 직접 의존성은 `bot-record`와 YAML 해석기 둘 | `cmd/reviewbot/` |
+| GitHub 읽기와 쓰기 | `gh` CLI, bash, jq | `scripts/`, `.github/workflows/review.yml` |
+| 변경 추적 | `git` 명령 실행 | `score/`, `cmd/reviewbot/` |
+| 규칙과 라벨 | YAML | `rules/`, `labels/`, `goldset/` |
+| 프롬프트 | Markdown. 버전은 내용 해시 | `prompts/` |
+| job 사이 전달과 보관 | JSON, Actions artifact | `.github/workflows/` |
+| 실행 기록 | `bot-record`의 `record.Span`·`record.Run`, JSON Lines | `runrecord/` |
+| 워크플로 검사 | actionlint | `scripts/lint-workflows.sh` |
+
 ## 하는 일
 
 - 지적 모델이 diff를 읽고 지적(finding)을 낸다
