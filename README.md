@@ -170,7 +170,7 @@ legend st plan "계획"
 
 - `bot-record`: 모든 실행을 `record.Span`으로 검사해 기록한다. 지적 판정 라벨은 `record.FindingLabel`을 쓴다. 봇 ID를 `reconcile` 기대 목록에 등록한다
 - `bot-approval`: 쓰지 않는다. 변경은 PR 댓글과 이 저장소의 개선 PR뿐이고, 개선 PR 머지는 사람이 GitHub 리뷰로 한다
-- `bot-guard`: 지금은 쓰지 않는다. 댓글·개선 PR을 실행기로 옮기기로 결정하면 `post_comment`, `open_pr` 동작으로 쓴다
+- `bot-guard`: 지금은 쓰지 않는다. 개선 PR을 실행기로 옮기기로 결정하면 `open_pr` 동작으로 쓴다. 리뷰 댓글의 동작 `post_review_comment`는 `bot-guard`가 아니라 `bot-runtime`의 게시기가 실행한다(#20)
 
 ## 검사기
 
@@ -662,7 +662,7 @@ bash scripts/lint-workflows.sh
 - 못 함: 여러 분류가 한꺼번에 제안돼 본문이 GitHub PR 본문 한도를 넘는 경우. 넘으면 PR 생성이 실패하고 브랜치를 지움
 - 확인: `quiz`·`reviewbot quiz`의 단위 테스트(손으로 쓴 응답과 가짜 클라이언트, 지어낸 댓글), 안전장치를 하나씩 빼면 해당 테스트가 실패함
 - 못 함: 실제 모델이 낸 문항의 정답이 맞는지. 규칙 코드는 근거 줄이 있는지만 보고 코드를 실행하지 않는다
-- 못 함: 테스트 저장소 PR의 퀴즈 댓글 게시와 실제 답 댓글의 채점(#4, #20, #21 뒤). 게시 계정이 `github-actions[bot]`이 아니게 되면 채점의 계정 상수를 함께 바꾼다
+- 못 함: 테스트 저장소 PR의 퀴즈 댓글 게시와 실제 답 댓글의 채점(#4, #20 뒤). 게시 계정이 `github-actions[bot]`이 아니게 되면 채점의 계정 상수를 함께 바꾼다
 - 못 함: 퀴즈 호출의 `record.Span`·`record.Run` 기록. 워크플로에 연결할 때 더한다
 - 확인: `doccheck`·`reviewbot doccheck`의 단위 테스트(누락을 심은 설계서와 사고 보고서, 손으로 쓴 응답과 가짜 클라이언트), 안전장치를 하나씩 빼면 해당 테스트가 실패함
 - 못 함: 실제 모델이 누락을 찾는 비율과 잘못 짚는 비율. 문서 수·시간·토큰 한도와 경로 규칙이 맞는지
