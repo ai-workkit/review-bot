@@ -78,6 +78,7 @@ legend st plan "계획"
 - 정답 PR 세트로 프롬프트·모델 교체 전후를 짝지어 비교한다
 - 매주 규칙 개선 PR 초안을 연다. 머지는 사람이 한다
 - 리뷰 끝에 이해 확인 문제를 단다. 머지는 막지 않는다
+- push하기 전의 자기 커밋을 모델 키 없이 쓰던 코딩 에이전트로 리뷰한다(「로컬 리뷰」)
 
 ## 하지 않는 일
 
@@ -94,7 +95,7 @@ legend st plan "계획"
 | `.github/workflows/weekly.yml` | 주간 개선 PR 워크플로 | 있음. 기록이 없어 지금은 `no_records` |
 | `.github/workflows/collect.yml` | 주간 기록 수집 워크플로. 결과는 artifact로만 남김 | 있음 |
 | `.github/workflows/review.yml` | 재사용 리뷰 워크플로(test·analyze·publish job 분리) | 있음. 연결한 모델 제공자가 없어 analyze job은 실패 |
-| `cmd/reviewbot/` | 검사·게시·채점·평가 CLI. 지금은 `validate`, `record`, `context`, `analyze`, `verify`, `plan`, `gate`, `score`, `collect`, `sample`, `labels`, `report`, `propose`, `eval`, `quiz generate`, `quiz score`, `doccheck` | 있음 |
+| `cmd/reviewbot/` | 검사·게시·채점·평가 CLI. 지금은 `validate`, `record`, `context`, `analyze`, `verify`, `plan`, `gate`, `score`, `collect`, `sample`, `labels`, `report`, `propose`, `eval`, `quiz generate`, `quiz score`, `doccheck`, `local` | 있음 |
 | `finding/` | 지적 형식과 검사, 비밀값 가림 | 있음 |
 | `internal/strictyaml/` | 라벨·거절·규칙·정답 사례 파일의 YAML 읽기. 해석 오류는 줄 번호와 종류만 | 있음 |
 | `model/` | 모델 호출 인터페이스, 실행 기록 형식, 테스트용 가짜. 제공자 어댑터는 계획 | 있음 |
@@ -583,6 +584,34 @@ MODEL_API_KEY=<키> reviewbot doccheck --context <폴더> --repo-dir <폴더> \
 | 1 | 지침·`documents.yaml`·`meta.json` 해석 불가, 커밋 없음, `customer`, 키 없음, 모르는 제공자. 결과 폴더를 만들지 않음 |
 | 2 | 사용법, 파일 입출력(이미 있는 `--out` 포함) |
 
+## 로컬 리뷰
+
+push하기 전의 자기 커밋을 봇과 같은 프롬프트와 규칙으로 리뷰한다. `reviewbot`은 모델도 네트워크도 쓰지 않는다. 모델에게 보낼 글을 파일로 내고, 쓰던 코딩 에이전트가 답을 파일로 쓰면 규칙 코드가 검사하고 등급을 정한다. 에이전트의 사용량과 비용은 그 에이전트 쪽에 든다. 계약은 [rb-local.md](docs/design/tasks/rb-local.md)다.
+
+```sh
+# 리뷰할 저장소에서 실행한다. BOT은 이 저장소의 clone, DIR은 아직 없는 폴더
+reviewbot local start --bot-dir "$BOT" --base main --data-scope internal --out "$DIR" \
+  [--test-log test.log --test-exit 0]
+# 에이전트: "$DIR/finder.md를 끝까지 읽고, 거기 적힌 JSON을 $DIR/findings.json에 써"
+reviewbot local check --bot-dir "$BOT" --dir "$DIR"
+# 새 에이전트 세션: "$DIR의 verify-*.md를 하나씩 읽고, 거기 적힌 JSON을 같은 이름의 .json에 써"
+reviewbot local report --bot-dir "$BOT" --dir "$DIR"
+```
+
+- 결과는 `review.md`(사람이 읽는 글)와 `result.json`이다. PR에는 올리지 않는다
+- 자기가 쓴 커밋만 받는다. 기준 뒤에 작성자 이메일이 `git config user.email`과 다른 커밋이 있으면 멈춘다. 에이전트가 쓰기 도구를 가졌을 수 있어 남이 쓴 diff의 지시를 읽히지 않으려는 것이다
+- 커밋한 변경만 본다. 저장소의 지시 파일(`AGENTS.md` 등)은 기준 커밋의 것을 쓴다
+- `check`는 줄이 틀린 지적을 버리고 까닭을 알린다. 고쳐서 다시 낼 수 있다
+- 확인하는 세션은 건너뛸 수 있다. 확인 답이 없는 지적은 단정하지 않고 질문으로 적는다
+- `--test-log`는 작업 폴더가 `--head`와 같을 때만 받는다. 주면 「테스트로 확인」과 반증이 나올 수 있다
+- 폴더에는 diff와 테스트 로그가 그대로 들어간다. 저장소에 커밋하지 않는다
+
+| 종료 코드 | 경우 |
+|---|---|
+| 0 | 그 단계를 끝냄. 지적의 수와 관계없음 |
+| 1 | 없는 커밋, 남의 커밋, 바뀐 내용 없음, `customer`, 입력 한도 초과, 해석할 수 없는 답 |
+| 2 | 사용법, 파일 입출력(답 파일이 없음, 이미 있는 `--out` 포함) |
+
 ## 검증
 
 ```sh
@@ -668,4 +697,8 @@ bash scripts/lint-workflows.sh
 - 못 함: 실제 모델이 누락을 찾는 비율과 잘못 짚는 비율. 문서 수·시간·토큰 한도와 경로 규칙이 맞는지
 - 못 함: `doccheck`의 워크플로 연결과 `record.Span` 기록. 연결할 때 지킬 것은 [rb-22.md](docs/design/tasks/rb-22.md)에 있다
 - 못 막음: 문서 안의 지시를 따른 답 가운데 문서의 다른 줄을 정확히 옮긴 `met`과 그럴듯한 이유의 `not_applicable`. `not_applicable`의 번호는 `doccheck.md`에 적는다
+- 확인: `local`의 단위 테스트(손으로 쓴 답). 요청 파일이 `analyze`, `verify`의 입력과 같음. 안전장치를 하나씩 빼면 해당 테스트가 실패함
+- 확인: 이 저장소의 브랜치 하나에 `start` → `check` → `report` 실행. 코딩 에이전트 세션 하나가 지적과 확인 답을 모두 씀. 맞는 지적 2건이 남고 일부러 넣은 틀린 줄 1건이 버려짐
+- 못 함: 지적한 세션과 확인하는 세션을 나눈 실행, 다른 저장소와 큰 변경에서의 지적 품질과 형식 오류 비율
+- 못 막음: `local`에서 꾸민 작성자 이메일, 자기 커밋에 붙여 넣은 남의 글의 지시
 - 못 막음: 형식이 없는 짧은 비밀번호와 사람 이름. `MaskSecrets`가 알아보지 못한다.

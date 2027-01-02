@@ -10,15 +10,20 @@ import (
 // maxAuthorBytes는 author.md의 한도다. Actions는 한 단계의 요약이 1MiB를 넘으면 올리지 않는다.
 const maxAuthorBytes = 900000
 
-// authorSummary는 작성자용 실행 요약이다. 모델이 쓴 본문과 반례는 인용 블록 안에 둔다.
-// 인용 블록이 끝나면 그 안에서 닫히지 않은 코드 블록도 끝나 다음 지적을 가리지 못한다.
-// 한도를 넘기 전에 멈추고 남은 건수를 적는다.
+// authorSummary는 작성자용 실행 요약이다.
 func authorSummary(items []policy.Item, count string, pr int) string {
-	var b strings.Builder
-	b.WriteString("## 작성자용 자동 리뷰\n\nPR 대화에는 올리지 않은 결과입니다.\n\n" + count + "\n")
-	rest := func(n int) string {
+	intro := "## 작성자용 자동 리뷰\n\nPR 대화에는 올리지 않은 결과입니다.\n\n" + count + "\n"
+	return findingList(items, intro, func(n int) string {
 		return fmt.Sprintf("\n나머지 %d건은 실행 artifact reviewbot-result-pr%d에 있음\n", n, pr)
-	}
+	})
+}
+
+// findingList는 intro 뒤에 지적을 잇는다. 모델이 쓴 본문과 반례는 인용 블록 안에 둔다.
+// 인용 블록이 끝나면 그 안에서 닫히지 않은 코드 블록도 끝나 다음 지적을 가리지 못한다.
+// 한도를 넘기 전에 멈추고 남은 건수를 rest로 적는다.
+func findingList(items []policy.Item, intro string, rest func(n int) string) string {
+	var b strings.Builder
+	b.WriteString(intro)
 	for i, it := range items {
 		entry := authorEntry(it)
 		// 뒤에 남는 지적이 있으면 안내 줄이 들어갈 자리를 남긴다.

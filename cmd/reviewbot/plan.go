@@ -514,19 +514,25 @@ func humanReviewBody(a planArgs, reason string, changed []string, analyzed bool)
 	}
 	b.WriteString("- 이유: " + why[reason])
 	if reason == reasonRuleFiles {
-		var shown []string
-		for _, p := range changed[:min(len(changed), maxListedPaths)] {
-			shown = append(shown, "`"+displayPath(p)+"`")
-		}
-		b.WriteString("\n- 바뀐 규칙 파일: " + strings.Join(shown, ", "))
-		if n := len(changed) - len(shown); n > 0 {
-			fmt.Fprintf(&b, " 외 %d개", n)
-		}
+		b.WriteString("\n- 바뀐 규칙 파일: " + pathList(changed))
 	}
 	if analyzed {
 		fmt.Fprintf(&b, "\n- 분석에 쓴 규칙은 기준 커밋 %s의 내용. 결과는 이 실행의 artifact에 있음", a.base[:12])
 	}
 	return b.String()
+}
+
+// pathList는 경로를 maxListedPaths개까지 잇고 나머지는 수로 적는다.
+func pathList(paths []string) string {
+	var shown []string
+	for _, p := range paths[:min(len(paths), maxListedPaths)] {
+		shown = append(shown, "`"+displayPath(p)+"`")
+	}
+	out := strings.Join(shown, ", ")
+	if n := len(paths) - len(shown); n > 0 {
+		out += fmt.Sprintf(" 외 %d개", n)
+	}
+	return out
 }
 
 // displayPath는 PR 작성자가 정한 경로를 코드 표시 안에 넣을 수 있게 바꾼다.
