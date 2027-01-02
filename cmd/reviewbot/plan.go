@@ -276,14 +276,37 @@ func decide(a planArgs) (res planResult, rv review, judged findingResult, code i
 	if err != nil {
 		return res, rv, judged, code, err
 	}
+	judged = res.judge(a.rules, a.head, result, verdicts, commentTargets(slices.Concat(commentPages...), a.head))
+	items := judged.Accepted
+	switch {
+	case len(items) > 0:
+		res.Action, res.Reason = actionFindings, reasonOK
+	case res.Withheld[policy.ReasonRefutedByTest] > 0:
+		res.Action, res.Reason = actionRefutedOnly, reasonRefuted
+	default:
+		res.Reason = reasonNoFindings
+		return res, rv, judged, exitOK, nil
+	}
+	// 작성자용 표시는 PR에 아무것도 남기지 않는다. 지적과 개수는 author.md로만 나간다.
+	if res.Audience == policy.AudienceAuthor {
+		return res, rv, judged, exitOK, nil
+	}
+	rv.Body = marker(res.Action, a.head) + "\n" + countLine(res)
+	rv.Comments = comments(items)
+	markPosted(&res, reviews, marker(res.Action, a.head))
+	return res, rv, judged, exitOK, nil
+}
+
+// judge는 검사를 통과한 지적에 규칙과 등급을 적용하고 res의 개수를 채운다.
+func (res *planResult) judge(rules policy.Rules, head string, result finding.Result, verdicts map[string]verify.Verdict, targets []policy.Target) findingResult {
 	for _, r := range result.Rejected {
 		for _, reason := range r.Reasons {
 			res.Rejected[reason]++
 		}
 	}
-	items, refuted := grade(a.rules, result.Accepted, verdicts)
+	items, refuted := grade(rules, result.Accepted, verdicts)
 	sortItems(items)
-	items, withheld := dropDuplicates(a.rules, items, commentTargets(slices.Concat(commentPages...), a.head))
+	items, withheld := dropDuplicates(rules, items, targets)
 	withheld = append(refuted, withheld...)
 	for _, w := range withheld {
 		if res.Withheld == nil {
@@ -301,27 +324,10 @@ func decide(a planArgs) (res planResult, rv review, judged findingResult, code i
 		res.Grades[it.Grade]++
 	}
 	res.Accepted, res.Result = len(items), true
-	judged = findingResult{
-		Version: 1, ReviewSHA: a.head, RuleVersion: a.rules.Version(),
+	return findingResult{
+		Version: 1, ReviewSHA: head, RuleVersion: rules.Version(),
 		Accepted: items, Withheld: withheld, Rejected: result.Rejected,
 	}
-	switch {
-	case len(items) > 0:
-		res.Action, res.Reason = actionFindings, reasonOK
-	case len(refuted) > 0:
-		res.Action, res.Reason = actionRefutedOnly, reasonRefuted
-	default:
-		res.Reason = reasonNoFindings
-		return res, rv, judged, exitOK, nil
-	}
-	// 작성자용 표시는 PR에 아무것도 남기지 않는다. 지적과 개수는 author.md로만 나간다.
-	if res.Audience == policy.AudienceAuthor {
-		return res, rv, judged, exitOK, nil
-	}
-	rv.Body = marker(res.Action, a.head) + "\n" + countLine(res)
-	rv.Comments = comments(items)
-	markPosted(&res, reviews, marker(res.Action, a.head))
-	return res, rv, judged, exitOK, nil
 }
 
 // countLine은 지적과 제외의 개수를 적은 한 줄이다.
@@ -508,19 +514,25 @@ func humanReviewBody(a planArgs, reason string, changed []string, analyzed bool)
 	}
 	b.WriteString("- 이유: " + why[reason])
 	if reason == reasonRuleFiles {
-		var shown []string
-		for _, p := range changed[:min(len(changed), maxListedPaths)] {
-			shown = append(shown, "`"+displayPath(p)+"`")
-		}
-		b.WriteString("\n- 바뀐 규칙 파일: " + strings.Join(shown, ", "))
-		if n := len(changed) - len(shown); n > 0 {
-			fmt.Fprintf(&b, " 외 %d개", n)
-		}
+		b.WriteString("\n- 바뀐 규칙 파일: " + pathList(changed))
 	}
 	if analyzed {
 		fmt.Fprintf(&b, "\n- 분석에 쓴 규칙은 기준 커밋 %s의 내용. 결과는 이 실행의 artifact에 있음", a.base[:12])
 	}
 	return b.String()
+}
+
+// pathList는 경로를 maxListedPaths개까지 잇고 나머지는 수로 적는다.
+func pathList(paths []string) string {
+	var shown []string
+	for _, p := range paths[:min(len(paths), maxListedPaths)] {
+		shown = append(shown, "`"+displayPath(p)+"`")
+	}
+	out := strings.Join(shown, ", ")
+	if n := len(paths) - len(shown); n > 0 {
+		out += fmt.Sprintf(" 외 %d개", n)
+	}
+	return out
 }
 
 // displayPath는 PR 작성자가 정한 경로를 코드 표시 안에 넣을 수 있게 바꾼다.

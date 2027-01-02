@@ -141,42 +141,14 @@ func check(a verifyArgs, newClient clientFunc, run *model.Run) (*verdictsFile, *
 	run.RuleVersion = rules.Version()
 	limits := rules.Verifier()
 
-	files := map[string][]byte{}
-	for name, limit := range map[string]int64{
-		// JSON 이스케이프로 로그가 원문보다 길어진다.
-		"meta.json": maxMetaBytes, "test.json": 8 * maxTestResultBytes, "review.diff": maxDiffBytes,
-	} {
-		data, code, err := readLimited(filepath.Join(a.contextDir, name), limit)
-		if err != nil {
-			return badRead(code, err)
-		}
-		files[name] = data
+	in, code, err := readCheckInput(a.contextDir, a.findingsPath)
+	if errors.Is(err, errDataScope) {
+		return stop(runDataScope, err)
 	}
-	var meta contextMeta
-	if err := decodeStrict(files["meta.json"], &meta); err != nil || !shaRe.MatchString(meta.HeadSHA) {
-		return stop(runBadInput, "meta.json을 해석할 수 없다")
-	}
-	if meta.DataScope != "internal" {
-		return stop(runDataScope, "data_scope가 internal이 아니라 모델을 부르지 않는다")
-	}
-	var test testResult
-	if err := decodeStrict(files["test.json"], &test); err != nil {
-		return stop(runBadInput, "test.json을 해석할 수 없다")
-	}
-	findingsData, code, err := readLimited(a.findingsPath, maxFindingsBytes)
 	if err != nil {
 		return badRead(code, err)
 	}
-	d, err := finding.ParseDiff(bytes.NewReader(files["review.diff"]))
-	if err != nil {
-		return stop(runBadInput, "review.diff를 해석할 수 없다")
-	}
-	parsed, err := finding.DecodeFile(bytes.NewReader(findingsData))
-	if err != nil {
-		return stop(runBadInput, "지적 파일을 해석할 수 없다")
-	}
-	// publish와 같은 검사다. id는 경로·줄·본문으로 정해져 publish가 계산하는 값과 같다.
-	accepted := finding.Validate(d, parsed).Accepted
+	accepted := in.result.Accepted
 
 	key := os.Getenv(modelKeyEnv)
 	if key == "" {
@@ -187,29 +159,11 @@ func check(a verifyArgs, newClient clientFunc, run *model.Run) (*verdictsFile, *
 		return stop(runUnknownProvider, "모델 제공자를 쓸 수 없다")
 	}
 	repo := gitRepo(a.repoDir)
-	if _, err := repo.run("cat-file", "-e", meta.HeadSHA+"^{commit}"); err != nil {
-		return stop(runBadInput, "저장소에 head 커밋이 없다")
+	verdicts, pending, err := repo.pendingChecks(in.meta.HeadSHA, rules, accepted)
+	if err != nil {
+		return stop(runBadInput, err)
 	}
-
-	verdicts := make([]verify.Verdict, len(accepted))
 	calls := make([]*checkCall, len(accepted))
-	pending := make([]pendingCheck, 0, len(accepted))
-	for rank, i := range bySeverity(rules, accepted) {
-		f := accepted[i]
-		if rank >= limits.MaxFindings {
-			verdicts[i] = verify.Skip(f.ID, verify.ReasonOverLimit)
-			continue
-		}
-		lines, reason, err := repo.headLines(meta.HeadSHA, f.Path, limits.MaxFileBytes)
-		if err != nil {
-			return stop(runBadInput, "head의 파일을 읽을 수 없다")
-		}
-		if reason != "" {
-			verdicts[i] = verify.Skip(f.ID, reason)
-			continue
-		}
-		pending = append(pending, pendingCheck{index: i, finding: f, lines: lines})
-	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(limits.TimeoutSeconds)*time.Second)
 	defer cancel()
@@ -227,18 +181,91 @@ func check(a verifyArgs, newClient clientFunc, run *model.Run) (*verdictsFile, *
 		wg.Go(func() {
 			defer func() { <-slots }()
 			req := model.Request{
-				Model: a.model, System: string(prompt), User: verifierInput(p.finding, p.lines, test),
+				Model: a.model, System: string(prompt), User: verifierInput(p.finding, p.lines, in.test),
 				MaxOutputTokens: limits.MaxOutputTokens,
 			}
 			resp, err := client.Generate(ctx, req)
 			calls[p.index] = &checkCall{resp: resp, failed: err != nil}
-			verdicts[p.index] = judgeResponse(ctx, p, verify.Test{Status: test.Status, LogTail: test.LogTail}, resp, err)
+			verdicts[p.index] = judgeResponse(ctx, p, verify.Test{Status: in.test.Status, LogTail: in.test.LogTail}, resp, err)
 		})
 	}
 	wg.Wait()
 
 	tally(run, verdicts, calls)
-	return &verdictsFile{Version: 1, HeadSHA: meta.HeadSHA, Verdicts: verdicts}, nil, nil
+	return &verdictsFile{Version: 1, HeadSHA: in.meta.HeadSHA, Verdicts: verdicts}, nil, nil
+}
+
+// checkInput은 검증에 쓰는 입력이다.
+type checkInput struct {
+	meta   contextMeta
+	test   testResult
+	result finding.Result
+}
+
+var errDataScope = errors.New("data_scope가 internal이 아니라 모델을 부르지 않는다")
+
+// readCheckInput은 context 폴더와 지적 파일을 읽고 지적을 diff로 검사한다. 오류일 때만 code가 의미를 갖는다.
+func readCheckInput(contextDir, findingsPath string) (in checkInput, code int, err error) {
+	files := map[string][]byte{}
+	for name, limit := range map[string]int64{
+		// JSON 이스케이프로 로그가 원문보다 길어진다.
+		"meta.json": maxMetaBytes, "test.json": 8 * maxTestResultBytes, "review.diff": maxDiffBytes,
+	} {
+		if files[name], code, err = readLimited(filepath.Join(contextDir, name), limit); err != nil {
+			return in, code, err
+		}
+	}
+	if err := decodeStrict(files["meta.json"], &in.meta); err != nil || !shaRe.MatchString(in.meta.HeadSHA) {
+		return in, exitInput, errors.New("meta.json을 해석할 수 없다")
+	}
+	if in.meta.DataScope != "internal" {
+		return in, exitInput, errDataScope
+	}
+	if err := decodeStrict(files["test.json"], &in.test); err != nil {
+		return in, exitInput, errors.New("test.json을 해석할 수 없다")
+	}
+	findings, code, err := readLimited(findingsPath, maxFindingsBytes)
+	if err != nil {
+		return in, code, err
+	}
+	d, err := finding.ParseDiff(bytes.NewReader(files["review.diff"]))
+	if err != nil {
+		return in, exitInput, errors.New("review.diff를 해석할 수 없다")
+	}
+	parsed, err := finding.DecodeFile(bytes.NewReader(findings))
+	if err != nil {
+		return in, exitInput, errors.New("지적 파일을 해석할 수 없다")
+	}
+	// publish와 같은 검사다. id는 경로·줄·본문으로 정해져 publish가 계산하는 값과 같다.
+	in.result = finding.Validate(d, parsed)
+	return in, exitOK, nil
+}
+
+// pendingChecks는 지적을 검증할 것과 검증하지 않을 것으로 나눈다. 검증하지 않을 것은 verdicts에 까닭이 있다.
+func (r gitRepo) pendingChecks(head string, rules policy.Rules, accepted []finding.Finding) ([]verify.Verdict, []pendingCheck, error) {
+	if _, err := r.run("cat-file", "-e", head+"^{commit}"); err != nil {
+		return nil, nil, errors.New("저장소에 head 커밋이 없다")
+	}
+	limits := rules.Verifier()
+	verdicts := make([]verify.Verdict, len(accepted))
+	pending := make([]pendingCheck, 0, len(accepted))
+	for rank, i := range bySeverity(rules, accepted) {
+		f := accepted[i]
+		if rank >= limits.MaxFindings {
+			verdicts[i] = verify.Skip(f.ID, verify.ReasonOverLimit)
+			continue
+		}
+		lines, reason, err := r.headLines(head, f.Path, limits.MaxFileBytes)
+		if err != nil {
+			return nil, nil, errors.New("head의 파일을 읽을 수 없다")
+		}
+		if reason != "" {
+			verdicts[i] = verify.Skip(f.ID, reason)
+			continue
+		}
+		pending = append(pending, pendingCheck{index: i, finding: f, lines: lines})
+	}
+	return verdicts, pending, nil
 }
 
 type pendingCheck struct {

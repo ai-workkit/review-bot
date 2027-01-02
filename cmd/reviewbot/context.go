@@ -113,22 +113,29 @@ func runContext(args []string, stderr io.Writer) int {
 			return exitInput
 		}
 	}
-	diff, changed, err := repo.diff(*base, *head)
+	files, _, err := contextFiles(repo, contextMeta{PR: *pr, BaseSHA: *base, HeadSHA: *head, DataScope: *scope}, readTestResult(*testDir))
 	if err != nil {
 		say(stderr, err)
 		return exitInput
 	}
-	rules, skipped, err := repo.rules(*base, changed)
-	if err != nil {
+	if err := writeDirAtomic(*out, files); err != nil {
 		say(stderr, err)
-		return exitInput
+		return exitUsage
 	}
-	test := readTestResult(*testDir)
+	return exitOK
+}
 
-	meta := contextMeta{
-		Version: 1, PR: *pr, BaseSHA: *base, HeadSHA: *head, DataScope: *scope,
-		TestStatus: test.Status, Rules: []ruleRef{}, RulesSkipped: skipped,
+// contextFiles는 모델 입력 폴더의 파일과 base의 규칙이다. meta의 나머지 필드는 여기서 채운다.
+func contextFiles(repo gitRepo, meta contextMeta, test testResult) (map[string][]byte, []rule, error) {
+	diff, changed, err := repo.diff(meta.BaseSHA, meta.HeadSHA)
+	if err != nil {
+		return nil, nil, err
 	}
+	rules, skipped, err := repo.rules(meta.BaseSHA, changed)
+	if err != nil {
+		return nil, nil, err
+	}
+	meta.Version, meta.TestStatus, meta.Rules, meta.RulesSkipped = 1, test.Status, []ruleRef{}, skipped
 	for _, r := range rules {
 		meta.Rules = append(meta.Rules, ruleRef{Path: r.Path, SHA256: r.SHA256})
 	}
@@ -139,15 +146,10 @@ func runContext(args []string, stderr io.Writer) int {
 		"test.json":  test,
 	} {
 		if files[name], err = encodeJSON(v); err != nil {
-			say(stderr, err)
-			return exitUsage
+			return nil, nil, err
 		}
 	}
-	if err := writeDirAtomic(*out, files); err != nil {
-		say(stderr, err)
-		return exitUsage
-	}
-	return exitOK
+	return files, rules, nil
 }
 
 // gitRepo는 호출 저장소의 폴더다.
@@ -306,16 +308,20 @@ func readTestResult(dir string) testResult {
 	if err := json.Unmarshal(raw.ExitCode, &code); err != nil {
 		return invalid
 	}
-	res := testResult{Version: 1, ExitCode: code, LogTail: *raw.LogTail}
+	return testResult{Version: 1, ExitCode: code, LogTail: *raw.LogTail}.withStatus()
+}
+
+// withStatus는 종료 코드로 상태를 정한다. 종료 코드의 범위를 벗어나면 로그도 버린다.
+func (r testResult) withStatus() testResult {
 	switch {
-	case code == nil:
-		res.Status = testNotRun
-	case *code == 0:
-		res.Status = testPassed
-	case *code > 0 && *code <= 255:
-		res.Status = testFailed
+	case r.ExitCode == nil:
+		r.Status = testNotRun
+	case *r.ExitCode == 0:
+		r.Status = testPassed
+	case *r.ExitCode > 0 && *r.ExitCode <= 255:
+		r.Status = testFailed
 	default:
-		return invalid
+		return testResult{Version: 1, Status: testInvalid}
 	}
-	return res
+	return r
 }

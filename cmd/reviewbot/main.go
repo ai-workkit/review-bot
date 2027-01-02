@@ -1,5 +1,5 @@
 // Command reviewbot는 리뷰 봇의 CLI다. analyze, verify, eval, quiz generate, doccheck만 모델을 부르고, 나머지 명령은 모델도 네트워크도 쓰지 않는 규칙 코드다.
-// score와 collect 명령은 로컬 git만 읽는다.
+// score와 collect 명령은 로컬 git만 읽는다. local은 모델 대신 사람이 쓰던 에이전트와 파일로 주고받는다.
 package main
 
 import (
@@ -28,7 +28,7 @@ const (
 )
 
 const usage = `사용법: reviewbot validate --diff <파일> --findings <파일> [--out <파일>]
-` + recordUsage + "\n" + contextUsage + "\n" + planUsage + "\n" + scoreUsage + "\n" + analyzeUsage + "\n" + verifyUsage + "\n" + labelsUsage + "\n" + evalUsage + "\n" + collectUsage + "\n" + reportUsage + "\n" + proposeUsage + "\n" + quizUsage + "\n" + doccheckUsage + "\n" + gateUsage
+` + recordUsage + "\n" + contextUsage + "\n" + planUsage + "\n" + scoreUsage + "\n" + analyzeUsage + "\n" + verifyUsage + "\n" + labelsUsage + "\n" + evalUsage + "\n" + collectUsage + "\n" + reportUsage + "\n" + proposeUsage + "\n" + quizUsage + "\n" + doccheckUsage + "\n" + gateUsage + "\n" + localUsage
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -69,6 +69,8 @@ func run(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 			return runQuiz(args[1:], newClient, stdout, stderr)
 		case "doccheck":
 			return runDoccheck(args[1:], newClient, stderr)
+		case "local":
+			return runLocal(args[1:], stdout, stderr)
 		}
 	}
 	say(stderr, usage)
